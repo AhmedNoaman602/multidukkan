@@ -77,6 +77,7 @@ class OrderResource extends JsonResource
         'items_count' => $this->items->sum(fn($item) => $item->baseQuantity()),
         'items'      => $this->items->map(fn($item) => [
             'id' => $item->id,
+            'product_id' => $item->product_id,
             'product_name' => $item->product_name,
             'warehouse_name' => $item->warehouse?->name ?? '—',
             'quantity'     => $item->quantity,
@@ -92,6 +93,8 @@ class OrderResource extends JsonResource
         ...($showsCost ? $this->profitFields($total) : []),
         'created_at' => $this->created_at?->toIso8601ZuluString('microsecond'),
         'order_date' => $this->order_date,
+        'date_editable' => $this->createdToday(),
+        'correctable'   => $this->createdToday() && ! $this->trashed(),
     ];
 }
 private function profitFields(float $total): array
