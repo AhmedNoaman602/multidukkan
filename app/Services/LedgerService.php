@@ -2,6 +2,7 @@
 
 namespace App\Services;
 use App\Models\Customer;
+use App\Models\CustomerReturn;
 use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
@@ -357,6 +358,38 @@ public function restoreCredit(array $data): LedgerEntry
     ]);
 }
 
+    /** A customer return settling an unpaid invoice: the PAYMENT entry of its return_offset payment. */
+    public function applyReturnOffset(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'PAYMENT',
+            'amount'         => $data['amount'],
+            'description'    => 'Return ' . $data['return_number'] . ' applied to order ' . $data['invoice_number'],
+            'reference_type' => 'payment',
+            'reference_id'   => $data['payment_id'],
+        ]);
+    }
+
+    /** What a customer return leaves after its offsets: credit on the customer's account. */
+    public function creditFromReturn(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'CREDIT_APPLY',
+            'amount'         => $data['amount'],
+            'description'    => 'Credit from return ' . $data['return_number'],
+            'reference_type' => 'customer_return',
+            'reference_id'   => $data['customer_return_id'],
+        ]);
+    }
+
     /**
      * What cancelling this invoice gives back. Expects the order's payments loaded — under
      * lock when cancelling, so the amounts are the ones that get written.
@@ -375,6 +408,14 @@ public function restoreCredit(array $data): LedgerEntry
         $creditPaid = round($payments->where('is_auto_reversible', true)->sum($net), 2);
         $offsets    = round($payments->where('method', 'return_offset')->sum($net), 2);
         $refundable = round($cashPaid + $creditPaid, 2);
+
+        $activeReturnIds = CustomerReturn::whereIn('id', $payments->pluck('customer_return_id')->filter()->unique())
+            ->where('status', CustomerReturn::STATUS_POSTED)
+            ->pluck('id');
+        $activeOffsets = round($payments->whereIn('customer_return_id', $activeReturnIds)->sum($net), 2);
+        $hasActiveReturn = CustomerReturn::where('order_id', $order->id)
+            ->where('status', CustomerReturn::STATUS_POSTED)
+            ->exists();
 
         $balanceBeforePayout = round($this->getBalance($order->tenant_id, $order->customer_id) - $total + $cashPaid, 2);
         $availableForPayout  = max(0, -$balanceBeforePayout);
@@ -398,7 +439,11 @@ public function restoreCredit(array $data): LedgerEntry
             'cash_payout_available' => $creditPaid <= $availableForPayout,
             'available_for_payout'  => $availableForPayout,
             'credit_blocked_reason' => $otherUnpaid ? 'other_unpaid_invoices' : null,
-            'blocked_reason'        => $offsets > 0 ? 'return_offset' : null,
+            'blocked_reason'        => match (true) {
+                $hasActiveReturn   => 'has_returns',
+                $activeOffsets > 0 => 'return_offset',
+                default            => null,
+            },
         ];
     }
 

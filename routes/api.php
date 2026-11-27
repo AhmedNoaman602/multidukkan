@@ -4,6 +4,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\V1\StoreController;
 use App\Http\Controllers\Api\V1\OrderController;
+use App\Http\Controllers\Api\V1\CustomerReturnController;
 use App\Http\Controllers\Api\V1\PaymentController;
 use App\Http\Controllers\Api\V1\LedgerEntryController;
 use App\Http\Controllers\Api\V1\ProductController;
@@ -49,6 +50,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::delete('/orders/{order}', [OrderController::class, 'cancel'])->withTrashed();
     Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])->withTrashed();
     Route::get('/orders/{order}/cancellation', [OrderController::class, 'cancellation']);
+    Route::post('/orders/{order}/returns', [CustomerReturnController::class, 'store'])->withTrashed();
     Route::get('/orders/{order}', [OrderController::class, 'show']);
     Route::patch('/orders/{order}', [OrderController::class, 'update']);
     Route::patch('/orders/{order}/items/{item}', [OrderController::class, 'updateItem']);

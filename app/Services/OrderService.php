@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Customer;
+use App\Models\CustomerReturn;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Product;
@@ -389,9 +390,16 @@ if (!empty($data['pay_immediately'])) {
         $order = DB::transaction(function () use ($order, $data) {
             $order = Order::lockForUpdate()->findOrFail($order->id);
 
-            if (isset($data['order_date'])
-                && Carbon::parse($data['order_date'])->toDateString() !== $order->order_date
-                && ! $order->createdToday()) {
+            $dateChanges = isset($data['order_date'])
+                && Carbon::parse($data['order_date'])->toDateString() !== $order->order_date;
+
+            if ($dateChanges && $order->customerReturns()->where('status', CustomerReturn::STATUS_POSTED)->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => __('messages.order_has_returns_locked'),
+                ]);
+            }
+
+            if ($dateChanges && ! $order->createdToday()) {
                 throw ValidationException::withMessages([
                     'order' => __('messages.order_date_locked'),
                 ]);
@@ -432,6 +440,12 @@ if (!empty($data['pay_immediately'])) {
 
             $order->setRelation('payments', $order->payments()->orderBy('id')->lockForUpdate()->get());
             $summary = $this->ledger->cancellationSummary($order);
+
+            if ($summary['blocked_reason'] === 'has_returns') {
+                throw ValidationException::withMessages([
+                    'order' => __('messages.order_has_returns_locked'),
+                ]);
+            }
 
             if ($summary['blocked_reason'] === 'return_offset') {
                 throw ValidationException::withMessages([

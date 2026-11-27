@@ -123,9 +123,9 @@ class InventoryService
      *
      * @param array<int, array{product_id: int, warehouse_id: int, base_quantity: int, unit_cost: string|float|null}> $lines
      */
-    public function restoreAtCost(array $lines, int $referenceId, string $referenceType, ?int $userId, ?string $batchId = null): void
+    public function restoreAtCost(array $lines, int $referenceId, string $referenceType, ?int $userId, ?string $batchId = null, ?string $type = null): void
     {
-        DB::transaction(function () use ($lines, $referenceId, $referenceType, $userId, $batchId) {
+        DB::transaction(function () use ($lines, $referenceId, $referenceType, $userId, $batchId, $type) {
             $productIds = collect($lines)->pluck('product_id')->unique()->sort()->values()->all();
 
             $stockBefore = $this->lockAllRowsOf($productIds)
@@ -153,7 +153,7 @@ class InventoryService
             foreach ($lines as $line) {
                 $this->restoreStock(
                     $line['product_id'], $line['warehouse_id'], $line['base_quantity'],
-                    $referenceId, $referenceType, $userId, $batchId
+                    $referenceId, $referenceType, $userId, $batchId, $type
                 );
             }
         });
