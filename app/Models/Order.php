@@ -44,6 +44,10 @@ class Order extends Model
     {
         return $this->hasMany(Payment::class);
     }
+    public function customerReturns()
+    {
+        return $this->hasMany(CustomerReturn::class);
+    }
 
     public function scopeWhereUnpaid($query)
 {

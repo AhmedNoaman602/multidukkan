@@ -43,6 +43,10 @@ class OrderItem extends Model
     {
         return $this->belongsTo(Warehouse::class);
     }
+    public function customerReturnItems()
+    {
+        return $this->hasMany(CustomerReturnItem::class);
+    }
 
     // Historical cost of the line: unit_cost_at_sale is per base unit (D33).
     // Null when the cost is unknown: never counted as zero (4b).

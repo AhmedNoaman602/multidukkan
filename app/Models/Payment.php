@@ -20,6 +20,7 @@ class Payment extends Model
         'is_auto_reversible',
         'counts_as_cash',
         'payment_reference',
+        'customer_return_id',
     ];
 
     protected $casts = [
@@ -40,6 +41,11 @@ class Payment extends Model
     public function customer()
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function customerReturn()
+    {
+        return $this->belongsTo(CustomerReturn::class);
     }
 
     public function scopeCashOnly($query)
