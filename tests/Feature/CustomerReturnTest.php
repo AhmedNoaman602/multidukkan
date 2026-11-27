@@ -86,7 +86,23 @@ class CustomerReturnTest extends TestCase
     {
         return $this->actingAs($as ?? $this->admin)->postJson("/api/orders/{$order->id}/returns", [
             'items' => array_map(fn ($line) => ['order_item_id' => $line[0]->id, 'quantity' => $line[1]], $lines),
-        ] + $extra);
+        ] + $extra + ['settlement' => 'credit']);
+    }
+
+    private function walkIn(): Customer
+    {
+        return Customer::factory()->create(['tenant_id' => $this->tenant->id, 'is_walk_in' => true]);
+    }
+
+    private function staffCashRefunds(bool $enabled): void
+    {
+        DB::table('tenants')->where('id', $this->tenant->id)->update(['staff_cash_refunds_enabled' => $enabled]);
+    }
+
+    private function ledgerFor(int $returnId, string $type): float
+    {
+        return (float) DB::table('ledger_entries')->where('type', $type)
+            ->where('reference_type', 'customer_return')->where('reference_id', $returnId)->sum('amount');
     }
 
     private function line(Order $order, Product $product)
@@ -274,15 +290,6 @@ class CustomerReturnTest extends TestCase
         $this->assertRefused($this->giveBack($order, [[$this->line($order, $this->hammer), 1]]), $before);
     }
 
-    public function test_walk_in_returns_wait_for_the_cash_step(): void
-    {
-        $walkIn = Customer::factory()->create(['tenant_id' => $this->tenant->id, 'is_walk_in' => true]);
-        $order  = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]], ['pay_immediately' => true, 'payment_method' => 'cash'], $walkIn);
-        $before = $this->snapshot();
-
-        $this->assertRefused($this->giveBack($order, [[$this->line($order, $this->hammer), 1]]), $before);
-    }
-
     public function test_a_product_without_a_current_cost_is_refused(): void
     {
         $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
@@ -301,13 +308,154 @@ class CustomerReturnTest extends TestCase
             ->assertJsonPath('errors.order.0', __('messages.return_free_lines_cancel_instead'));
     }
 
-    public function test_cash_is_not_offered_yet(): void
+    // ─── Settlement: what happens to the leftover ───────────────────────────
+
+    public function test_a_leftover_needs_a_settlement(): void
     {
         $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
         $this->pay($order, 100);
         $before = $this->snapshot();
 
-        $this->assertRefused($this->giveBack($order, [[$this->line($order, $this->hammer), 1]], null, ['settlement' => 'cash']), $before);
+        $this->assertRefused($this->giveBack($order, [[$this->line($order, $this->hammer), 1]], null, ['settlement' => null]), $before)
+            ->assertJsonPath('errors.settlement.0', __('messages.return_settlement_required', ['amount' => '50.00']));
+    }
+
+    public function test_no_leftover_needs_no_settlement(): void
+    {
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+
+        $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], null, ['settlement' => null])->assertStatus(201)
+            ->assertJsonPath('data.offset_amount', '50.00')
+            ->assertJsonPath('data.cash_amount', '0.00')
+            ->assertJsonPath('data.credit_amount', '0.00');
+    }
+
+    public function test_an_unknown_settlement_is_refused(): void
+    {
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+        $this->pay($order, 100);
+        $before = $this->snapshot();
+
+        $this->assertRefused($this->giveBack($order, [[$this->line($order, $this->hammer), 1]], null, ['settlement' => 'voucher']), $before)
+            ->assertJsonValidationErrors('settlement');
+    }
+
+    public function test_cash_pays_the_whole_leftover_after_the_offsets(): void
+    {
+        $older = $this->sell([['product_id' => $this->nails->id, 'quantity' => 6]]);
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+        $this->pay($order, 100);
+
+        $returnId = $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], null, ['settlement' => 'cash'])->assertStatus(201)
+            ->assertJsonPath('data.total_value', '50.00')
+            ->assertJsonPath('data.offset_amount', '30.00')
+            ->assertJsonPath('data.cash_amount', '20.00')
+            ->assertJsonPath('data.credit_amount', '0.00')
+            ->json('data.id');
+
+        $this->assertDatabaseHas('payments', ['order_id' => $older->id, 'method' => 'return_offset', 'amount' => 30, 'customer_return_id' => $returnId]);
+        $this->assertEquals(20, $this->ledgerFor($returnId, 'CREDIT_APPLY'));
+        $this->assertEquals(20, $this->ledgerFor($returnId, 'CREDIT_PAYOUT'));
+        $this->assertEquals(0, $this->balance());
+    }
+
+    public function test_cash_never_pays_out_credit_the_customer_already_had(): void
+    {
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+        $this->pay($order, 100);
+        $line = $this->line($order, $this->hammer);
+        $this->giveBack($order, [[$line, 1]], null, ['settlement' => 'credit'])->assertStatus(201);
+        $this->assertEquals(-50, $this->balance());
+
+        $returnId = $this->giveBack($order, [[$line, 1]], null, ['settlement' => 'cash'])->assertStatus(201)->json('data.id');
+
+        $this->assertEquals(50, $this->ledgerFor($returnId, 'CREDIT_PAYOUT'));
+        $this->assertEquals(-50, $this->balance());
+    }
+
+    // ─── Walk-in returns (D36) ──────────────────────────────────────────────
+
+    public function test_a_walk_in_return_is_paid_in_cash_whatever_the_settlement_says(): void
+    {
+        $walkIn = $this->walkIn();
+        $order  = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]], ['pay_immediately' => true, 'payment_method' => 'cash'], $walkIn);
+
+        $returnId = $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], $this->staff, ['settlement' => 'credit'])->assertStatus(201)
+            ->assertJsonPath('data.offset_amount', '0.00')
+            ->assertJsonPath('data.cash_amount', '50.00')
+            ->assertJsonPath('data.credit_amount', '0.00')
+            ->json('data.id');
+
+        $this->assertEquals(50, $this->ledgerFor($returnId, 'CREDIT_APPLY'));
+        $this->assertEquals(50, $this->ledgerFor($returnId, 'CREDIT_PAYOUT'));
+        $this->assertEquals(0, $this->balance($walkIn));
+    }
+
+    public function test_a_walk_in_return_first_pays_its_own_invoice_and_never_another_walk_ins(): void
+    {
+        $walkIn   = $this->walkIn();
+        $stranger = $this->sell([['product_id' => $this->nails->id, 'quantity' => 6]], [], $walkIn);
+        $order    = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]], [], $walkIn);
+        $this->pay($order, 60);
+        $balanceBefore = $this->balance($walkIn);
+
+        $returnId = $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], null, ['settlement' => null])->assertStatus(201)
+            ->assertJsonPath('data.offset_amount', '40.00')
+            ->assertJsonPath('data.cash_amount', '10.00')
+            ->assertJsonPath('data.credit_amount', '0.00')
+            ->json('data.id');
+
+        $this->assertDatabaseHas('payments', ['order_id' => $order->id, 'method' => 'return_offset', 'amount' => 40, 'customer_return_id' => $returnId]);
+        $this->assertDatabaseMissing('payments', ['order_id' => $stranger->id, 'method' => 'return_offset']);
+        $this->assertEquals(10, $this->ledgerFor($returnId, 'CREDIT_PAYOUT'));
+        $this->assertEquals($balanceBefore - 40, $this->balance($walkIn));
+    }
+
+    // ─── The staff cash switch ──────────────────────────────────────────────
+
+    public function test_staff_give_cash_while_the_switch_is_on(): void
+    {
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+        $this->pay($order, 100);
+
+        $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], $this->staff, ['settlement' => 'cash'])->assertStatus(201)
+            ->assertJsonPath('data.cash_amount', '50.00');
+    }
+
+    public function test_with_the_switch_off_staff_cannot_give_cash_but_can_give_credit(): void
+    {
+        $this->staffCashRefunds(false);
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 4]]);
+        $this->pay($order, 200);
+        $line   = $this->line($order, $this->hammer);
+        $before = $this->snapshot();
+
+        $this->assertRefused($this->giveBack($order, [[$line, 1]], $this->staff, ['settlement' => 'cash']), $before, 403)
+            ->assertJsonPath('message', __('messages.staff_cash_refunds_disabled'));
+
+        $this->giveBack($order, [[$line, 1]], $this->staff, ['settlement' => 'credit'])->assertStatus(201);
+        $this->giveBack($order, [[$line, 1]], $this->manager, ['settlement' => 'cash'])->assertStatus(201);
+        $this->giveBack($order, [[$line, 1]], $this->admin, ['settlement' => 'cash'])->assertStatus(201);
+    }
+
+    public function test_with_the_switch_off_staff_can_still_take_a_return_that_only_pays_invoices(): void
+    {
+        $this->staffCashRefunds(false);
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+
+        $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], $this->staff, ['settlement' => 'cash'])->assertStatus(201)
+            ->assertJsonPath('data.offset_amount', '50.00')
+            ->assertJsonPath('data.cash_amount', '0.00');
+    }
+
+    public function test_with_the_switch_off_staff_cannot_take_a_walk_in_return_that_pays_cash(): void
+    {
+        $this->staffCashRefunds(false);
+        $order  = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]], ['pay_immediately' => true, 'payment_method' => 'cash'], $this->walkIn());
+        $before = $this->snapshot();
+
+        $this->assertRefused($this->giveBack($order, [[$this->line($order, $this->hammer), 1]], $this->staff), $before, 403);
+        $this->giveBack($order, [[$this->line($order, $this->hammer), 1]], $this->manager)->assertStatus(201);
     }
 
     // ─── Who ────────────────────────────────────────────────────────────────

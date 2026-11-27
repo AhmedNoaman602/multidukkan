@@ -151,6 +151,7 @@ if (!$user || !Hash::check($request->password, $user->password)) {
              ->where('is_walk_in', true)
              ->value('id'),
                 'has_store' => $user->tenant->stores()->exists(),
+        'staff_cash_refunds_enabled' => (bool) $user->tenant->staff_cash_refunds_enabled,
     ]);
 }
 }

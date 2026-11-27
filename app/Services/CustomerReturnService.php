@@ -14,6 +14,7 @@ use App\Support\LocalDateRange;
 use App\Support\ReturnValue;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -56,10 +57,6 @@ class CustomerReturnService
 
             if ($order->trashed()) {
                 throw ValidationException::withMessages(['order' => __('messages.return_order_cancelled')]);
-            }
-
-            if ($customer->is_walk_in) {
-                throw ValidationException::withMessages(['order' => __('messages.return_walk_in_not_yet')]);
             }
 
             $lines     = $order->items()->get()->keyBy('id');
@@ -109,9 +106,26 @@ class CustomerReturnService
             $totalPiasters = $values->sum(fn ($value) => (int) round($value * 100));
             $totalValue    = $totalPiasters / 100;
 
-            $plan          = $this->ledger->allocateOldestFirst($order->tenant_id, $customer->id, $totalValue);
-            $leftover      = $plan['leftover'];
-            $offsetAmount  = round($totalValue - $leftover, 2);
+            $plan = $customer->is_walk_in
+                ? $this->ledger->allocateToInvoice($order, $totalValue)
+                : $this->ledger->allocateOldestFirst($order->tenant_id, $customer->id, $totalValue);
+
+            $leftover     = $plan['leftover'];
+            $offsetAmount = round($totalValue - $leftover, 2);
+            $settlement   = $customer->is_walk_in ? 'cash' : ($data['settlement'] ?? null);
+
+            if ($leftover > 0 && $settlement === null) {
+                throw ValidationException::withMessages(['settlement' => __('messages.return_settlement_required', [
+                    'amount' => number_format($leftover, 2, '.', ''),
+                ])]);
+            }
+
+            $cashAmount   = $leftover > 0 && $settlement === 'cash' ? $leftover : 0;
+            $creditAmount = round($leftover - $cashAmount, 2);
+
+            if ($cashAmount > 0) {
+                Gate::forUser($user)->authorize('give-cash-refund');
+            }
 
             $productIds = $requested->map(fn ($item) => $item['line']->product_id)->unique()->sort()->values()->all();
             $this->inventory->lockAllRowsOf($productIds);
@@ -134,8 +148,8 @@ class CustomerReturnService
                 'return_date'   => LocalDateRange::today(LocalDateRange::businessTimezone())->toDateString(),
                 'total_value'   => $totalValue,
                 'offset_amount' => $offsetAmount,
-                'cash_amount'   => 0,
-                'credit_amount' => $leftover,
+                'cash_amount'   => $cashAmount,
+                'credit_amount' => $creditAmount,
                 'status'        => CustomerReturn::STATUS_POSTED,
                 'notes'         => $data['notes'] ?? null,
                 'created_by'    => $user->id,
@@ -166,16 +180,21 @@ class CustomerReturnService
                 ]);
             }
 
+            $leftoverEntry = [
+                'tenant_id'          => $order->tenant_id,
+                'customer_id'        => $customer->id,
+                'store_id'           => $order->store_id,
+                'user_id'            => $user->id,
+                'return_number'      => $return->return_number,
+                'customer_return_id' => $return->id,
+            ];
+
             if ($leftover > 0) {
-                $this->ledger->creditFromReturn([
-                    'tenant_id'          => $order->tenant_id,
-                    'customer_id'        => $customer->id,
-                    'store_id'           => $order->store_id,
-                    'user_id'            => $user->id,
-                    'amount'             => $leftover,
-                    'return_number'      => $return->return_number,
-                    'customer_return_id' => $return->id,
-                ]);
+                $this->ledger->creditFromReturn($leftoverEntry + ['amount' => $leftover]);
+            }
+
+            if ($cashAmount > 0) {
+                $this->ledger->payOutReturn($leftoverEntry + ['amount' => $cashAmount]);
             }
 
             $stockLines = [];

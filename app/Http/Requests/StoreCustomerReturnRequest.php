@@ -24,7 +24,7 @@ class StoreCustomerReturnRequest extends FormRequest
             'items'                 => ['required', 'array', 'min:1'],
             'items.*.order_item_id' => ['required', 'integer', 'distinct'],
             'items.*.quantity'      => ['required', 'integer', 'min:1', 'max:1000000'],
-            'settlement'            => ['nullable', 'string', 'in:credit'],
+            'settlement'            => ['nullable', 'string', 'in:cash,credit'],
             'notes'                 => ['nullable', 'string', 'max:1000'],
         ];
     }

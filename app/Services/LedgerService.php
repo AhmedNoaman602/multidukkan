@@ -472,11 +472,7 @@ public function restoreCredit(array $data): LedgerEntry
                 break;
             }
 
-            $alreadyPaid = round(
-                Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
-                2
-            );
-            $owed = round($order->total - $alreadyPaid, 2);
+            $owed = $this->owedOn($order);
 
             if ($owed <= 0) {
                 continue;
@@ -488,6 +484,58 @@ public function restoreCredit(array $data): LedgerEntry
         }
 
         return ['allocations' => $allocations, 'leftover' => $remaining];
+    }
+
+    /**
+     * Same plan as allocateOldestFirst, but for one invoice only. The walk-in account is shared
+     * by strangers, so a walk-in return may settle only its own invoice. The caller holds the
+     * customer and invoice locks.
+     */
+    public function allocateToInvoice(Order $order, float $amount): array
+    {
+        $remaining = round($amount, 2);
+        $owed      = $this->owedOn($order);
+
+        if ($remaining <= 0 || $owed <= 0) {
+            return ['allocations' => [], 'leftover' => $remaining];
+        }
+
+        $amountForOrder = min($remaining, $owed);
+
+        return [
+            'allocations' => [['order' => $order, 'amount' => $amountForOrder]],
+            'leftover'    => round($remaining - $amountForOrder, 2),
+        ];
+    }
+
+    private function owedOn(Order $order): float
+    {
+        $alreadyPaid = round(
+            Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
+            2
+        );
+
+        return round($order->total - $alreadyPaid, 2);
+    }
+
+    /**
+     * Pay a return's leftover out in cash: one CREDIT_PAYOUT referencing the return, written in
+     * the return's transaction right after its CREDIT_APPLY of at least this amount. It pays out
+     * only what that return just credited, so it needs no balance cap and works for walk-ins.
+     */
+    public function payOutReturn(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'CREDIT_PAYOUT',
+            'amount'         => $data['amount'],
+            'description'    => 'Return '.$data['return_number'].' paid out in cash',
+            'reference_type' => 'customer_return',
+            'reference_id'   => $data['customer_return_id'],
+        ]);
     }
 
     /**

@@ -14,6 +14,7 @@ use App\Support\Money;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -479,6 +480,10 @@ if (!empty($data['pay_immediately'])) {
                         ]),
                     ]);
                 }
+            }
+
+            if ($settleInCash && ($summary['cash_paid'] > 0 || $summary['credit_paid'] > 0)) {
+                Gate::forUser($user)->authorize('give-cash-refund');
             }
 
             $entry = [
