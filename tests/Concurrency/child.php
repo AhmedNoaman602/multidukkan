@@ -12,6 +12,7 @@ use App\Models\Customer;
 use App\Models\Order;
 use App\Models\PurchaseOrder;
 use App\Models\User;
+use App\Services\CustomerReturnService;
 use App\Services\InventoryService;
 use App\Services\LedgerService;
 use App\Services\OrderService;
@@ -42,6 +43,7 @@ $run = fn (array $step) => match ($step['op']) {
     'purchase_cancel' => app(PurchaseOrderService::class)->cancelPurchaseOrder(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $user),
     'supplier_payment' => app(SupplierPaymentService::class)->processSupplierPayment($step['data'], $user),
     'lock_customer'  => Customer::whereKey($step['data']['customer_id'])->lockForUpdate()->firstOrFail(),
+    'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),
 };
 
 DB::beginTransaction();
