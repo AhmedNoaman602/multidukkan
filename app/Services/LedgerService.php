@@ -408,6 +408,43 @@ public function restoreCredit(array $data): LedgerEntry
         return max(0, round(-$this->getBalance($tenantId, $customerId), 2));
     }
 
+    public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array
+    {
+        $remaining   = round($amount, 2);
+        $allocations = [];
+
+        $orders = Order::where('tenant_id', $tenantId)
+            ->where('customer_id', $customerId)
+            ->when($excludeOrderId !== null, fn ($query) => $query->whereKeyNot($excludeOrderId))
+            ->whereUnpaid()
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($orders as $order) {
+            if ($remaining <= 0) {
+                break;
+            }
+
+            $alreadyPaid = round(
+                Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
+                2
+            );
+            $owed = round($order->total - $alreadyPaid, 2);
+
+            if ($owed <= 0) {
+                continue;
+            }
+
+            $amountForOrder = min($remaining, $owed);
+            $allocations[]  = ['order' => $order, 'amount' => $amountForOrder];
+            $remaining      = round($remaining - $amountForOrder, 2);
+        }
+
+        return ['allocations' => $allocations, 'leftover' => $remaining];
+    }
+
     /**
      * Pay customer credit out in cash: one CREDIT_PAYOUT (customer debit), no payment row.
      * The customer lock comes first, before any plain read, so the available credit is
