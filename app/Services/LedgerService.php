@@ -697,6 +697,7 @@ public function restoreCredit(array $data): LedgerEntry
     public function adjustPayment(Payment $payment, float $newAmount, string $newMethod): void
     {
         DB::transaction(function() use ($payment,$newAmount,$newMethod){
+         Customer::where('tenant_id', $payment->tenant_id)->whereKey($payment->customer_id)->lockForUpdate()->firstOrFail();
          $payment = Payment::lockForUpdate()->findOrFail($payment->id);
 
         // A cancelled invoice settled its money when it was cancelled. Read after the payment

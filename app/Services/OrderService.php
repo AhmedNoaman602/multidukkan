@@ -83,13 +83,17 @@ class OrderService
             0
         );
 
+        $customerIsWalkIn = (bool) Customer::where('tenant_id', $user->tenant_id)
+            ->whereKey($data['customer_id'])
+            ->value('is_walk_in');
+
         // Unique index on (tenant_id, invoice_number) guards against a collision;
         // retry with a freshly generated number if one ever happens.
         $lastException = null;
 
         for ($attempt = 1; $attempt <= self::MAX_INVOICE_RETRIES; $attempt++) {
             try {
-                return $this->createOrderAttempt($data);
+                return $this->createOrderAttempt($data, $customerIsWalkIn);
             } catch (QueryException $e) {
                 if (!$this->isDuplicateInvoiceNumber($e)) {
                     throw $e;
@@ -108,11 +112,11 @@ class OrderService
             && str_contains($e->getMessage(), 'orders_tenant_id_invoice_number_unique');
     }
 
-    private function createOrderAttempt(array $data): Order
+    private function createOrderAttempt(array $data, bool $customerIsWalkIn): Order
     {
         // We wrap the entire process in a database transaction to ensure that all database operations
         // (saving the order, deducting stock, updating ledger, applying credit) either succeed completely or roll back together.
-        return DB::transaction(function () use ($data) {
+        return DB::transaction(function () use ($data, $customerIsWalkIn) {
             // Retrieve the currently authenticated user who is placing the order.
             $user = auth()->user();
 
@@ -121,7 +125,9 @@ class OrderService
             $batchId = (string) Str::uuid();
 
             $customer = Customer::where('tenant_id', $user->tenant_id)
-                ->findOrFail($data['customer_id']);
+                ->whereKey($data['customer_id'])
+                ->when(! $customerIsWalkIn, fn ($query) => $query->lockForUpdate())
+                ->firstOrFail();
 
             $productIds = collect($data['items'])->pluck('product_id')->unique();
             $products = Product::where('tenant_id', $user->tenant_id)
