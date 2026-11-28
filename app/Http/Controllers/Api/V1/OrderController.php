@@ -59,6 +59,7 @@ class OrderController extends Controller
     $totals = $this->ledger->orderPaymentTotals(clone $query);
 
     $orders = $query->with('items.warehouse', 'payments', 'customer', 'store')
+        ->withActiveReturnFlag()
         ->orderBy('id', 'desc')
         ->paginate(10);
 
@@ -101,7 +102,11 @@ class OrderController extends Controller
         if ($order->tenant_id != auth()->user()->tenant_id) {
         return response()->json(['message' => __('messages.unauthorized')], 403);
     }
-        return new OrderResource($order->load('items.warehouse', 'payments', 'customer', 'store'));
+        return new OrderResource($order->load([
+            'items.warehouse', 'payments', 'customer', 'store',
+            'customerReturns' => fn ($returns) => $returns->orderBy('id'),
+            'customerReturns.items.orderItem', 'customerReturns.creator',
+        ]));
     }
 
 

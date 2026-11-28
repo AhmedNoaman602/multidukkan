@@ -74,6 +74,7 @@ class DashboardController extends Controller
             ->orderByDesc('id')
             ->limit(5)
             ->with(['payments', 'items.warehouse', 'customer', 'store'])
+            ->withActiveReturnFlag()
             ->get();
 
         $orderStats = Order::where('tenant_id', $tenantId)

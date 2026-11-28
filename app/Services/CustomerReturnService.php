@@ -49,66 +49,51 @@ class CustomerReturnService
         throw $lastException;
     }
 
+    /**
+     * What this return would give back, without writing anything: the same checks and math as
+     * create. It runs outside a transaction, so each locking read is released at once and a
+     * preview never holds a lock. The real return decides again under its locks.
+     *
+     * @param  array{items: list<array{order_item_id: int, quantity: int}>}  $data
+     */
+    public function preview(Order $order, array $data, User $user): array
+    {
+        $customer = Customer::where('tenant_id', $user->tenant_id)->whereKey($order->customer_id)->firstOrFail();
+        $order    = Order::withTrashed()->findOrFail($order->id);
+
+        ['requested' => $requested, 'values' => $values, 'totalValue' => $totalValue, 'allocation' => $plan]
+            = $this->plan($customer, $order, $data);
+
+        $leftover = $plan['leftover'];
+
+        return [
+            'total_value'         => $totalValue,
+            'lines'               => $requested->values()->map(fn ($item, $index) => [
+                'order_item_id' => $item['line']->id,
+                'quantity'      => $item['quantity'],
+                'value'         => $values->values()[$index],
+            ])->all(),
+            'offsets'             => array_map(fn ($allocation) => [
+                'order_id'       => $allocation['order']->id,
+                'invoice_number' => $allocation['order']->invoice_number,
+                'amount'         => $allocation['amount'],
+            ], $plan['allocations']),
+            'offset_amount'       => round($totalValue - $leftover, 2),
+            'leftover'            => $leftover,
+            'settlement_required' => $leftover > 0 && ! $customer->is_walk_in,
+            'settlements'         => $customer->is_walk_in ? ['cash'] : ['cash', 'credit'],
+            'cash_allowed'        => Gate::forUser($user)->allows('give-cash-refund'),
+        ];
+    }
+
     private function createAttempt(int $orderId, int $customerId, array $data, User $user): CustomerReturn
     {
         return DB::transaction(function () use ($orderId, $customerId, $data, $user) {
             $customer = Customer::where('tenant_id', $user->tenant_id)->whereKey($customerId)->lockForUpdate()->firstOrFail();
             $order    = Order::withTrashed()->lockForUpdate()->findOrFail($orderId);
 
-            if ($order->trashed()) {
-                throw ValidationException::withMessages(['order' => __('messages.return_order_cancelled')]);
-            }
-
-            $lines     = $order->items()->get()->keyBy('id');
-            $requested = collect($data['items'])->map(fn ($item) => [
-                'line'     => $lines->get($item['order_item_id']),
-                'quantity' => (int) $item['quantity'],
-            ]);
-
-            if ($requested->contains(fn ($item) => $item['line'] === null)) {
-                throw ValidationException::withMessages(['items' => __('messages.return_line_not_on_order')]);
-            }
-
-            $returnedBefore = CustomerReturnItem::whereIn('order_item_id', $lines->keys())
-                ->whereHas('customerReturn', fn ($query) => $query->where('status', CustomerReturn::STATUS_POSTED))
-                ->groupBy('order_item_id')
-                ->selectRaw('order_item_id, SUM(quantity) as returned')
-                ->pluck('returned', 'order_item_id');
-
-            $products = Product::whereIn('id', $lines->pluck('product_id')->unique())->get()->keyBy('id');
-
-            foreach ($requested as $item) {
-                $line      = $item['line'];
-                $available = $line->quantity - (int) ($returnedBefore[$line->id] ?? 0);
-
-                if ($item['quantity'] > $available) {
-                    throw ValidationException::withMessages(['items' => __('messages.return_quantity_exceeds', [
-                        'available' => $available,
-                        'product'   => $line->product_name,
-                    ])]);
-                }
-            }
-
-            $grossByLine = $lines->map(fn ($line) => round($line->quantity * (float) $line->unit_price, 4))->all();
-
-            if ((float) $order->total > 0 && array_sum($grossByLine) == 0) {
-                throw ValidationException::withMessages(['order' => __('messages.return_free_lines_cancel_instead')]);
-            }
-
-            $shares = ReturnValue::lineShares((float) $order->total, $grossByLine);
-
-            $values = $requested->map(fn ($item) => ReturnValue::returnValue(
-                $shares[$item['line']->id],
-                $item['line']->quantity,
-                (int) ($returnedBefore[$item['line']->id] ?? 0),
-                $item['quantity'],
-            ));
-            $totalPiasters = $values->sum(fn ($value) => (int) round($value * 100));
-            $totalValue    = $totalPiasters / 100;
-
-            $plan = $customer->is_walk_in
-                ? $this->ledger->allocateToInvoice($order, $totalValue)
-                : $this->ledger->allocateOldestFirst($order->tenant_id, $customer->id, $totalValue);
+            ['requested' => $requested, 'values' => $values, 'totalValue' => $totalValue,
+                'allocation' => $plan, 'costs' => $costs] = $this->plan($customer, $order, $data);
 
             $leftover     = $plan['leftover'];
             $offsetAmount = round($totalValue - $leftover, 2);
@@ -125,18 +110,6 @@ class CustomerReturnService
 
             if ($cashAmount > 0) {
                 Gate::forUser($user)->authorize('give-cash-refund');
-            }
-
-            $productIds = $requested->map(fn ($item) => $item['line']->product_id)->unique()->sort()->values()->all();
-            $this->inventory->lockAllRowsOf($productIds);
-            $costs = Product::whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->pluck('cost_price', 'id');
-
-            foreach ($productIds as $productId) {
-                if ($costs[$productId] === null) {
-                    throw ValidationException::withMessages(['items' => __('messages.return_unknown_cost', [
-                        'product' => $products[$productId]->name ?? $lines->firstWhere('product_id', $productId)->product_name,
-                    ])]);
-                }
             }
 
             $return = CustomerReturn::create([
@@ -229,6 +202,88 @@ class CustomerReturnService
 
             return $return->load('items');
         }, attempts: 3);
+    }
+
+    /**
+     * Every check and the money math of a return, before anything is written: the line rules,
+     * each line's value, which unpaid invoices it pays, and the product costs. create runs it
+     * under its locks; preview runs it without holding any.
+     */
+    private function plan(Customer $customer, Order $order, array $data): array
+    {
+        if ($order->trashed()) {
+            throw ValidationException::withMessages(['order' => __('messages.return_order_cancelled')]);
+        }
+
+        $lines     = $order->items()->get()->keyBy('id');
+        $requested = collect($data['items'])->map(fn ($item) => [
+            'line'     => $lines->get($item['order_item_id']),
+            'quantity' => (int) $item['quantity'],
+        ]);
+
+        if ($requested->contains(fn ($item) => $item['line'] === null)) {
+            throw ValidationException::withMessages(['items' => __('messages.return_line_not_on_order')]);
+        }
+
+        $returnedBefore = CustomerReturnItem::whereIn('order_item_id', $lines->keys())
+            ->whereHas('customerReturn', fn ($query) => $query->where('status', CustomerReturn::STATUS_POSTED))
+            ->groupBy('order_item_id')
+            ->selectRaw('order_item_id, SUM(quantity) as returned')
+            ->pluck('returned', 'order_item_id');
+
+        $products = Product::whereIn('id', $lines->pluck('product_id')->unique())->get()->keyBy('id');
+
+        foreach ($requested as $item) {
+            $line      = $item['line'];
+            $available = $line->quantity - (int) ($returnedBefore[$line->id] ?? 0);
+
+            if ($item['quantity'] > $available) {
+                throw ValidationException::withMessages(['items' => __('messages.return_quantity_exceeds', [
+                    'available' => $available,
+                    'product'   => $line->product_name,
+                ])]);
+            }
+        }
+
+        $grossByLine = $lines->map(fn ($line) => round($line->quantity * (float) $line->unit_price, 4))->all();
+
+        if ((float) $order->total > 0 && array_sum($grossByLine) == 0) {
+            throw ValidationException::withMessages(['order' => __('messages.return_free_lines_cancel_instead')]);
+        }
+
+        $shares = ReturnValue::lineShares((float) $order->total, $grossByLine);
+
+        $values = $requested->map(fn ($item) => ReturnValue::returnValue(
+            $shares[$item['line']->id],
+            $item['line']->quantity,
+            (int) ($returnedBefore[$item['line']->id] ?? 0),
+            $item['quantity'],
+        ));
+        $totalValue = $values->sum(fn ($value) => (int) round($value * 100)) / 100;
+
+        $allocation = $customer->is_walk_in
+            ? $this->ledger->allocateToInvoice($order, $totalValue)
+            : $this->ledger->allocateOldestFirst($order->tenant_id, $customer->id, $totalValue);
+
+        $productIds = $requested->map(fn ($item) => $item['line']->product_id)->unique()->sort()->values()->all();
+        $this->inventory->lockAllRowsOf($productIds);
+        $costs = Product::whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->pluck('cost_price', 'id');
+
+        foreach ($productIds as $productId) {
+            if ($costs[$productId] === null) {
+                throw ValidationException::withMessages(['items' => __('messages.return_unknown_cost', [
+                    'product' => $products[$productId]->name ?? $lines->firstWhere('product_id', $productId)->product_name,
+                ])]);
+            }
+        }
+
+        return [
+            'requested'  => $requested,
+            'values'     => $values,
+            'totalValue' => $totalValue,
+            'allocation' => $allocation,
+            'costs'      => $costs,
+        ];
     }
 
     private function generateReturnNumber(int $tenantId): string
