@@ -54,6 +54,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/orders/{order}/cancellation', [OrderController::class, 'cancellation']);
     Route::post('/orders/{order}/returns', [CustomerReturnController::class, 'store'])->withTrashed();
     Route::post('/orders/{order}/returns/preview', [CustomerReturnController::class, 'preview'])->withTrashed();
+    Route::get('/returns', [CustomerReturnController::class, 'index']);
     Route::get('/orders/{order}', [OrderController::class, 'show']);
     Route::patch('/orders/{order}', [OrderController::class, 'update']);
     Route::patch('/orders/{order}/items/{item}', [OrderController::class, 'updateItem']);
