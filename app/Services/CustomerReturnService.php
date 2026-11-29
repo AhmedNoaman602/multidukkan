@@ -286,6 +286,69 @@ class CustomerReturnService
         ];
     }
 
+    /**
+     * Returns' effect on a report period: posted on return_date, reversed on reversed_at.
+     * Profit is reversed at the original sale cost; unknown-cost invoices lower revenue only.
+     */
+    public function reportTotals(int $tenantId, string $from, string $to): array
+    {
+        $timezone = LocalDateRange::businessTimezone();
+        $start    = LocalDateRange::startOfDay($from, $timezone);
+        $end      = LocalDateRange::endOfDay($to, $timezone);
+
+        $rows = DB::table('customer_returns as cr')
+            ->join('customer_return_items as cri', 'cri.customer_return_id', '=', 'cr.id')
+            ->join('order_items as oi', 'oi.id', '=', 'cri.order_item_id')
+            ->where('cr.tenant_id', $tenantId)
+            ->where(fn ($q) => $q
+                ->whereBetween('cr.return_date', [$from, $to])
+                ->orWhereBetween('cr.reversed_at', [$start, $end]))
+            ->groupBy('cr.id', 'cr.return_date', 'cr.reversed_at', 'cr.order_id')
+            ->selectRaw('cr.return_date BETWEEN ? AND ? AS posted_in_period', [$from, $to])
+            ->selectRaw('cr.reversed_at IS NOT NULL AND cr.reversed_at BETWEEN ? AND ? AS reversed_in_period', [$start, $end])
+            ->selectRaw('EXISTS (SELECT 1 FROM order_items AS x WHERE x.order_id = cr.order_id AND x.unit_cost_at_sale IS NULL) AS unknown_cost')
+            ->selectRaw('SUM(cri.line_value) AS value')
+            ->selectRaw('SUM(cri.base_quantity * oi.unit_cost_at_sale) AS original_cost')
+            ->selectRaw('SUM(cri.base_quantity * (cri.unit_cost - oi.unit_cost_at_sale)) AS cost_difference')
+            ->get();
+
+        $totals = [
+            'value' => 0.0, 'count' => 0, 'reversed_value' => 0.0, 'reversed_count' => 0,
+            'original_cost' => 0.0, 'profit_reversed' => 0.0, 'cost_difference' => 0.0,
+            'excluded_value' => 0.0, 'excluded_count' => 0,
+        ];
+
+        foreach ($rows as $row) {
+            foreach (['posted_in_period' => 1, 'reversed_in_period' => -1] as $event => $sign) {
+                if (! $row->{$event}) {
+                    continue;
+                }
+
+                $value = (float) $row->value;
+
+                if ($sign === 1) {
+                    $totals['value'] += $value;
+                    $totals['count']++;
+                } else {
+                    $totals['reversed_value'] += $value;
+                    $totals['reversed_count']++;
+                }
+
+                if ($row->unknown_cost) {
+                    $totals['excluded_value'] += $sign * $value;
+                    $totals['excluded_count']++;
+                    continue;
+                }
+
+                $totals['original_cost']   += $sign * (float) $row->original_cost;
+                $totals['profit_reversed'] += $sign * ($value - (float) $row->original_cost);
+                $totals['cost_difference'] += $sign * (float) $row->cost_difference;
+            }
+        }
+
+        return array_map(fn ($v) => is_float($v) ? round($v, 2) : $v, $totals);
+    }
+
     private function generateReturnNumber(int $tenantId): string
     {
         $year = now(LocalDateRange::businessTimezone())->year;

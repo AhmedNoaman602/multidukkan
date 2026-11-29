@@ -56,7 +56,24 @@ Weighted average per PO line, base units, running per-product chain within a PO:
 |---|---|---|
 | Total expenses (period) | `Σ amount WHERE expense_date BETWEEN from,to` | `ExpenseService::getTotalForPeriod` |
 | Expenses by category | same, grouped by `category` | `ExpenseService::getCategoryBreakdownForPeriod` |
+| Gross profit | `sales_gross_profit − returns_profit_reversed` | `ReportController::buildSummary` |
 | Net profit | `gross_profit − total_expenses` | `ReportController::buildSummary` |
+
+## Returns in reports (`CustomerReturnService::reportTotals`)
+
+A return is its own event on its `return_date`; a reversal is another event on the shop day of `reversed_at`, with the opposite sign. The period a return was posted in keeps showing it after a reversal; old invoices are never touched.
+
+| Number | Formula |
+|---|---|
+| `returns_value` | Σ `customer_return_items.line_value` of returns posted in the period |
+| `returns_reversed_value` | same, for returns reversed in the period |
+| `net_revenue` | `total_revenue − returns_value + returns_reversed_value` |
+| `returns_original_cost` | Σ `base_quantity × order_items.unit_cost_at_sale`, posted − reversed |
+| `returns_profit_reversed` | Σ `(line_value − original cost)`, posted − reversed |
+| `returns_cost_difference` | Σ `base_quantity × (customer_return_items.unit_cost − unit_cost_at_sale)`, posted − reversed. Information only, never in profit |
+| `returns_excluded_from_profit` / `_count` | returns whose invoice has a line of unknown cost: they lower revenue only |
+
+`sales_gross_profit` is the old `gross_profit` and still equals Σ `profit_by_order`. Settlement (cash, credit, offsets) never changes these numbers.
 
 Net profit inherits gross_profit's known limitation: uses **current** `product.cost_price`, not a historical snapshot, so past-period net profit will drift if costs change later. Expenses are **not** ledger entries — they intentionally live outside `LedgerService`/`ledger_entries` (they're operating costs, not customer/supplier debt), so this is the one place their totals get aggregated.
 
