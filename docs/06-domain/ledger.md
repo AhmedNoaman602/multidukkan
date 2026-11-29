@@ -24,6 +24,10 @@ Do not mix idioms: customer entries don't use `direction`; supplier math doesn't
 | `CREDIT_CONSUMED` | debit | `consumeCredit` | Customer's credit was spent on an order (pairs with a `PAYMENT` of equal amount) |
 | `REVERSAL` | credit | `reverseOrder` | Order cancelled — cash portion of the charge undone |
 | `REFUND` | debit | `issueRefund` | Cash handed back to the customer |
+| `CREDIT_PAYOUT` | debit | `payOutCredit` (cash cancel), `payOutReturn` (cash return) | Customer credit paid out in cash; no `payments` row |
+
+Customer returns write only existing types: `PAYMENT` for each invoice a return pays (with a `return_offset` payment), `CREDIT_APPLY` for the leftover, and `CREDIT_PAYOUT` when that leftover is given back in cash; the last two carry `reference_type = customer_return`. See [returns.md](../07-business-rules/returns.md).
+
 | `PURCHASE_CHARGE` | debit (supplier dir.) | `purchaseCharge` | Tenant owes supplier for a PO |
 | `SUPPLIER_PAYMENT` | credit (supplier dir.) | `applySupplierPayment` | Tenant paid the supplier |
 | `PURCHASE_REVERSAL` | credit (supplier dir.) | `reversePurchaseOrder` | PO cancelled |
