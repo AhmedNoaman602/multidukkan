@@ -2,6 +2,7 @@
 
 namespace Database\Factories;
 
+use App\Models\CustomerReturn;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
 /**
@@ -38,6 +39,15 @@ class PaymentFactory extends Factory
             'method'             => 'return_offset',
             'counts_as_cash'     => false,
             'is_auto_reversible' => false,
+            'customer_return_id' => function (array $attributes) {
+                $amount = round((float) ($attributes['amount'] ?? 0), 2);
+
+                return CustomerReturn::factory()->create([
+                    'order_id'      => $attributes['order_id'],
+                    'total_value'   => $amount,
+                    'offset_amount' => $amount,
+                ])->id;
+            },
         ]);
     }
 }

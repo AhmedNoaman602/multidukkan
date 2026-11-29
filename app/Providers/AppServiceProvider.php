@@ -21,7 +21,10 @@ use App\Models\PurchaseOrder;
 use App\Models\SupplierPayment;
 use App\Models\Expense;
 use App\Models\StockTransfer;
+use App\Models\CustomerReturn;
+use App\Models\Tenant;
 use App\Models\User;
+use Illuminate\Auth\Access\Response;
 use App\Policies\OrderPolicy;
 use App\Policies\PaymentPolicy;
 use App\Policies\ProductPolicy;
@@ -34,6 +37,7 @@ use App\Policies\PurchaseOrderPolicy;
 use App\Policies\SupplierPaymentPolicy;
 use App\Policies\ExpensePolicy;
 use App\Policies\StockTransferPolicy;
+use App\Policies\CustomerReturnPolicy;
 use App\Observers\StoreObserver;
 use App\Observers\CustomerObserver;
 use App\Observers\OrderObserver;
@@ -70,9 +74,13 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(SupplierPayment::class, SupplierPaymentPolicy::class);
         Gate::policy(Expense::class, ExpensePolicy::class);
         Gate::policy(StockTransfer::class, StockTransferPolicy::class);
+        Gate::policy(CustomerReturn::class, CustomerReturnPolicy::class);
 
         Gate::define('view-cost-data', fn (User $user) => $user->isTenantAdmin());
         Gate::define('view-reports', fn (User $user) => $user->isTenantAdmin());
+        Gate::define('give-cash-refund', fn (User $user) => (
+            ! $user->isStoreStaff() || Tenant::whereKey($user->tenant_id)->value('staff_cash_refunds_enabled')
+        ) ? Response::allow() : Response::deny(__('messages.staff_cash_refunds_disabled')));
 
         Store::observe(StoreObserver::class);
         Customer::observe(CustomerObserver::class);

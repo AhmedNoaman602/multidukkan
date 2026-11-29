@@ -4,6 +4,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\V1\StoreController;
 use App\Http\Controllers\Api\V1\OrderController;
+use App\Http\Controllers\Api\V1\CustomerReturnController;
 use App\Http\Controllers\Api\V1\PaymentController;
 use App\Http\Controllers\Api\V1\LedgerEntryController;
 use App\Http\Controllers\Api\V1\ProductController;
@@ -23,6 +24,7 @@ use App\Http\Controllers\Api\V1\ReportController;
 use App\Http\Controllers\Api\V1\AuditLogController;
 use App\Http\Controllers\Api\V1\SearchController;
 use App\Http\Controllers\Api\V1\DashboardController;
+use App\Http\Controllers\Api\V1\TenantSettingsController;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
@@ -31,6 +33,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::post('/logout-all', [AuthController::class, 'logoutAll']);
     Route::get('/me', [AuthController::class, 'me']);
+    Route::patch('/tenant/settings', [TenantSettingsController::class, 'update']);
 
     Route::get('/dashboard', [DashboardController::class, 'index']);
 
@@ -49,6 +52,9 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::delete('/orders/{order}', [OrderController::class, 'cancel'])->withTrashed();
     Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])->withTrashed();
     Route::get('/orders/{order}/cancellation', [OrderController::class, 'cancellation']);
+    Route::post('/orders/{order}/returns', [CustomerReturnController::class, 'store'])->withTrashed();
+    Route::post('/orders/{order}/returns/preview', [CustomerReturnController::class, 'preview'])->withTrashed();
+    Route::get('/returns', [CustomerReturnController::class, 'index']);
     Route::get('/orders/{order}', [OrderController::class, 'show']);
     Route::patch('/orders/{order}', [OrderController::class, 'update']);
     Route::patch('/orders/{order}/items/{item}', [OrderController::class, 'updateItem']);

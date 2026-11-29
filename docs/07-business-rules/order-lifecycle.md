@@ -50,6 +50,8 @@ Discount and manual total go through the same payment guard as item edits (fully
 
 ⚠️ `adjustItem` currently lacks a `DB::transaction` wrapper (unlike `addItem`) — a mid-flight failure can deduct stock without updating the ledger. Known gap; wrap it when next touched.
 
+**After a customer return**: while an invoice has an active return it can't be cancelled and its date can't change (notes still can); an invoice that received a return offset can't be cancelled either. See [returns.md](returns.md).
+
 ## Cancellation (`cancelOrder` = soft delete + full unwind)
 
 ```mermaid

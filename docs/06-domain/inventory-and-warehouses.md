@@ -17,6 +17,7 @@ Physical stock truth: **`inventory.quantity` is the current state; `inventory_tr
 | `lockRows` | — | Locks a set of rows in id order before fulfillment decides anything |
 | `storeAvailability` | — (read) | `GET /inventory/availability`: shelf vs storage per product for one store, one grouped query; display only |
 | `restoreStock` | `TYPE_RETURN` | Order cancel / qty reduction; **also PO receiving** (quirk below) |
+| `restoreAtCost` | `TYPE_CUSTOMER_RETURN` (customer returns) | A customer return puts each line back at the location it was sold from, at today's average cost — see [returns.md](../07-business-rules/returns.md). Also used by order cancel with its default type |
 | `adjustStock` | `TYPE_ADJUSTMENT_IN` / `_OUT` | Manual `POST /inventory/{i}/adjust`; handles secondary-unit conversion itself; blocks negative result |
 | `transferStock` | `TYPE_TRANSFER_OUT` + `TYPE_TRANSFER_IN` | Stock transfers between two locations of one store — see [stock-transfers.md](stock-transfers.md); locks both rows, blocks negative result |
 

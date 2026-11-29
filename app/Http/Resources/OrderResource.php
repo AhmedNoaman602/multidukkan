@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\CustomerReturn;
 use App\Support\Money;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -87,13 +88,41 @@ class OrderResource extends JsonResource
             'base_quantity' => $item->baseQuantity(),
             'total'        => $item->unit_price * $item->quantity,
             ...($showsCost ? ['cost_price' => $item->unit_cost_at_sale === null ? null : (float) $item->unit_cost_at_sale] : []),
+            ...($this->relationLoaded('customerReturns') ? ['returned_quantity' => $this->returnedQuantity($item->id)] : []),
         ]),
         'amount_remaining' => max(0, round($total - $totalPaid , 2)),
         ...($showsCost ? $this->profitFields($total) : []),
         'created_at' => $this->created_at?->toIso8601ZuluString('microsecond'),
         'order_date' => $this->order_date,
-        'date_editable' => $this->createdToday(),
+        'has_active_return' => $hasActiveReturn = $this->hasActiveReturn(),
+        'date_editable' => $this->createdToday() && ! $hasActiveReturn,
+        'returns' => CustomerReturnResource::collection($this->whenLoaded('customerReturns')),
     ];
+}
+
+private function activeReturns()
+{
+    return $this->customerReturns->where('status', CustomerReturn::STATUS_POSTED);
+}
+
+private function returnedQuantity(int $orderItemId): int
+{
+    return (int) $this->activeReturns()->flatMap->items->where('order_item_id', $orderItemId)->sum('quantity');
+}
+
+// The list loads has_active_return with withExists, the detail page loads the returns,
+// and a single invoice (create, update) asks once.
+private function hasActiveReturn(): bool
+{
+    if ($this->relationLoaded('customerReturns')) {
+        return $this->activeReturns()->isNotEmpty();
+    }
+
+    if (array_key_exists('has_active_return', $this->resource->getAttributes())) {
+        return (bool) $this->resource->getAttribute('has_active_return');
+    }
+
+    return $this->customerReturns()->where('status', CustomerReturn::STATUS_POSTED)->exists();
 }
 private function profitFields(float $total): array
 {

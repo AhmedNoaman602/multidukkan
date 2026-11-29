@@ -44,6 +44,17 @@ class Order extends Model
     {
         return $this->hasMany(Payment::class);
     }
+    public function customerReturns()
+    {
+        return $this->hasMany(CustomerReturn::class);
+    }
+
+    public function scopeWithActiveReturnFlag($query)
+    {
+        return $query->withExists([
+            'customerReturns as has_active_return' => fn ($returns) => $returns->where('status', CustomerReturn::STATUS_POSTED),
+        ]);
+    }
 
     public function scopeWhereUnpaid($query)
 {

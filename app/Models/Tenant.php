@@ -17,6 +17,11 @@ class Tenant extends Model
     protected $fillable = [
         'name',
         'plan',
+        'staff_cash_refunds_enabled',
+    ];
+
+    protected $casts = [
+        'staff_cash_refunds_enabled' => 'boolean',
     ];
     public function stores()
     {

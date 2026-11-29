@@ -2,8 +2,10 @@
 
 namespace App\Http\Requests;
 
+use Illuminate\Auth\Access\Response;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Facades\Gate;
 use App\Services\LedgerService;
 use App\Models\LedgerEntry;
 use App\Models\Payment;
@@ -20,9 +22,9 @@ class RefundCustomerRequest extends FormRequest
     parent::__construct();
 }
 
-    public function authorize(): bool
+    public function authorize(): Response
     {
-        return true;
+        return Gate::forUser($this->user())->inspect('give-cash-refund');
     }
 
     /**

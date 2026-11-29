@@ -11,6 +11,7 @@ class InventoryTransaction extends Model
 
     const TYPE_SALE         = 'SALE';
     const TYPE_RETURN       = 'RETURN';
+    const TYPE_CUSTOMER_RETURN = 'CUSTOMER_RETURN';
     const TYPE_TRANSFER_IN  = 'TRANSFER_IN';
     const TYPE_TRANSFER_OUT = 'TRANSFER_OUT';
     const TYPE_ADJUSTMENT_IN  = 'ADJUSTMENT_IN';

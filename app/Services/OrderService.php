@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Customer;
+use App\Models\CustomerReturn;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Product;
@@ -13,6 +14,7 @@ use App\Support\Money;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -83,13 +85,17 @@ class OrderService
             0
         );
 
+        $customerIsWalkIn = (bool) Customer::where('tenant_id', $user->tenant_id)
+            ->whereKey($data['customer_id'])
+            ->value('is_walk_in');
+
         // Unique index on (tenant_id, invoice_number) guards against a collision;
         // retry with a freshly generated number if one ever happens.
         $lastException = null;
 
         for ($attempt = 1; $attempt <= self::MAX_INVOICE_RETRIES; $attempt++) {
             try {
-                return $this->createOrderAttempt($data);
+                return $this->createOrderAttempt($data, $customerIsWalkIn);
             } catch (QueryException $e) {
                 if (!$this->isDuplicateInvoiceNumber($e)) {
                     throw $e;
@@ -108,11 +114,11 @@ class OrderService
             && str_contains($e->getMessage(), 'orders_tenant_id_invoice_number_unique');
     }
 
-    private function createOrderAttempt(array $data): Order
+    private function createOrderAttempt(array $data, bool $customerIsWalkIn): Order
     {
         // We wrap the entire process in a database transaction to ensure that all database operations
         // (saving the order, deducting stock, updating ledger, applying credit) either succeed completely or roll back together.
-        return DB::transaction(function () use ($data) {
+        return DB::transaction(function () use ($data, $customerIsWalkIn) {
             // Retrieve the currently authenticated user who is placing the order.
             $user = auth()->user();
 
@@ -121,7 +127,9 @@ class OrderService
             $batchId = (string) Str::uuid();
 
             $customer = Customer::where('tenant_id', $user->tenant_id)
-                ->findOrFail($data['customer_id']);
+                ->whereKey($data['customer_id'])
+                ->when(! $customerIsWalkIn, fn ($query) => $query->lockForUpdate())
+                ->firstOrFail();
 
             $productIds = collect($data['items'])->pluck('product_id')->unique();
             $products = Product::where('tenant_id', $user->tenant_id)
@@ -383,9 +391,16 @@ if (!empty($data['pay_immediately'])) {
         $order = DB::transaction(function () use ($order, $data) {
             $order = Order::lockForUpdate()->findOrFail($order->id);
 
-            if (isset($data['order_date'])
-                && Carbon::parse($data['order_date'])->toDateString() !== $order->order_date
-                && ! $order->createdToday()) {
+            $dateChanges = isset($data['order_date'])
+                && Carbon::parse($data['order_date'])->toDateString() !== $order->order_date;
+
+            if ($dateChanges && $order->customerReturns()->where('status', CustomerReturn::STATUS_POSTED)->exists()) {
+                throw ValidationException::withMessages([
+                    'order' => __('messages.order_has_returns_locked'),
+                ]);
+            }
+
+            if ($dateChanges && ! $order->createdToday()) {
                 throw ValidationException::withMessages([
                     'order' => __('messages.order_date_locked'),
                 ]);
@@ -427,6 +442,12 @@ if (!empty($data['pay_immediately'])) {
             $order->setRelation('payments', $order->payments()->orderBy('id')->lockForUpdate()->get());
             $summary = $this->ledger->cancellationSummary($order);
 
+            if ($summary['blocked_reason'] === 'has_returns') {
+                throw ValidationException::withMessages([
+                    'order' => __('messages.order_has_returns_locked'),
+                ]);
+            }
+
             if ($summary['blocked_reason'] === 'return_offset') {
                 throw ValidationException::withMessages([
                     'order' => __('messages.cancel_has_return_offset'),
@@ -459,6 +480,10 @@ if (!empty($data['pay_immediately'])) {
                         ]),
                     ]);
                 }
+            }
+
+            if ($settleInCash && ($summary['cash_paid'] > 0 || $summary['credit_paid'] > 0)) {
+                Gate::forUser($user)->authorize('give-cash-refund');
             }
 
             $entry = [

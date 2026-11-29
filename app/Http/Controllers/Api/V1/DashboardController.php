@@ -73,7 +73,8 @@ class DashboardController extends Controller
             ->tap($storeScope)
             ->orderByDesc('id')
             ->limit(5)
-            ->with(['payments', 'items', 'customer'])
+            ->with(['payments', 'items.warehouse', 'customer', 'store'])
+            ->withActiveReturnFlag()
             ->get();
 
         $orderStats = Order::where('tenant_id', $tenantId)

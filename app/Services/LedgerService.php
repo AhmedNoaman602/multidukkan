@@ -2,6 +2,7 @@
 
 namespace App\Services;
 use App\Models\Customer;
+use App\Models\CustomerReturn;
 use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
@@ -357,6 +358,38 @@ public function restoreCredit(array $data): LedgerEntry
     ]);
 }
 
+    /** A customer return settling an unpaid invoice: the PAYMENT entry of its return_offset payment. */
+    public function applyReturnOffset(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'PAYMENT',
+            'amount'         => $data['amount'],
+            'description'    => 'Return ' . $data['return_number'] . ' applied to order ' . $data['invoice_number'],
+            'reference_type' => 'payment',
+            'reference_id'   => $data['payment_id'],
+        ]);
+    }
+
+    /** What a customer return leaves after its offsets: credit on the customer's account. */
+    public function creditFromReturn(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'CREDIT_APPLY',
+            'amount'         => $data['amount'],
+            'description'    => 'Credit from return ' . $data['return_number'],
+            'reference_type' => 'customer_return',
+            'reference_id'   => $data['customer_return_id'],
+        ]);
+    }
+
     /**
      * What cancelling this invoice gives back. Expects the order's payments loaded — under
      * lock when cancelling, so the amounts are the ones that get written.
@@ -375,6 +408,14 @@ public function restoreCredit(array $data): LedgerEntry
         $creditPaid = round($payments->where('is_auto_reversible', true)->sum($net), 2);
         $offsets    = round($payments->where('method', 'return_offset')->sum($net), 2);
         $refundable = round($cashPaid + $creditPaid, 2);
+
+        $activeReturnIds = CustomerReturn::whereIn('id', $payments->pluck('customer_return_id')->filter()->unique())
+            ->where('status', CustomerReturn::STATUS_POSTED)
+            ->pluck('id');
+        $activeOffsets = round($payments->whereIn('customer_return_id', $activeReturnIds)->sum($net), 2);
+        $hasActiveReturn = CustomerReturn::where('order_id', $order->id)
+            ->where('status', CustomerReturn::STATUS_POSTED)
+            ->exists();
 
         $balanceBeforePayout = round($this->getBalance($order->tenant_id, $order->customer_id) - $total + $cashPaid, 2);
         $availableForPayout  = max(0, -$balanceBeforePayout);
@@ -398,7 +439,11 @@ public function restoreCredit(array $data): LedgerEntry
             'cash_payout_available' => $creditPaid <= $availableForPayout,
             'available_for_payout'  => $availableForPayout,
             'credit_blocked_reason' => $otherUnpaid ? 'other_unpaid_invoices' : null,
-            'blocked_reason'        => $offsets > 0 ? 'return_offset' : null,
+            'blocked_reason'        => match (true) {
+                $hasActiveReturn   => 'has_returns',
+                $activeOffsets > 0 => 'return_offset',
+                default            => null,
+            },
         ];
     }
 
@@ -406,6 +451,91 @@ public function restoreCredit(array $data): LedgerEntry
     public function availableCredit(int $tenantId, int $customerId): float
     {
         return max(0, round(-$this->getBalance($tenantId, $customerId), 2));
+    }
+
+    public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array
+    {
+        $remaining   = round($amount, 2);
+        $allocations = [];
+
+        $orders = Order::where('tenant_id', $tenantId)
+            ->where('customer_id', $customerId)
+            ->when($excludeOrderId !== null, fn ($query) => $query->whereKeyNot($excludeOrderId))
+            ->whereUnpaid()
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($orders as $order) {
+            if ($remaining <= 0) {
+                break;
+            }
+
+            $owed = $this->owedOn($order);
+
+            if ($owed <= 0) {
+                continue;
+            }
+
+            $amountForOrder = min($remaining, $owed);
+            $allocations[]  = ['order' => $order, 'amount' => $amountForOrder];
+            $remaining      = round($remaining - $amountForOrder, 2);
+        }
+
+        return ['allocations' => $allocations, 'leftover' => $remaining];
+    }
+
+    /**
+     * Same plan as allocateOldestFirst, but for one invoice only. The walk-in account is shared
+     * by strangers, so a walk-in return may settle only its own invoice. The caller holds the
+     * customer and invoice locks.
+     */
+    public function allocateToInvoice(Order $order, float $amount): array
+    {
+        $remaining = round($amount, 2);
+        $owed      = $this->owedOn($order);
+
+        if ($remaining <= 0 || $owed <= 0) {
+            return ['allocations' => [], 'leftover' => $remaining];
+        }
+
+        $amountForOrder = min($remaining, $owed);
+
+        return [
+            'allocations' => [['order' => $order, 'amount' => $amountForOrder]],
+            'leftover'    => round($remaining - $amountForOrder, 2),
+        ];
+    }
+
+    private function owedOn(Order $order): float
+    {
+        $alreadyPaid = round(
+            Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
+            2
+        );
+
+        return round($order->total - $alreadyPaid, 2);
+    }
+
+    /**
+     * Pay a return's leftover out in cash: one CREDIT_PAYOUT referencing the return, written in
+     * the return's transaction right after its CREDIT_APPLY of at least this amount. It pays out
+     * only what that return just credited, so it needs no balance cap and works for walk-ins.
+     */
+    public function payOutReturn(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'CREDIT_PAYOUT',
+            'amount'         => $data['amount'],
+            'description'    => 'Return '.$data['return_number'].' paid out in cash',
+            'reference_type' => 'customer_return',
+            'reference_id'   => $data['customer_return_id'],
+        ]);
     }
 
     /**
@@ -660,6 +790,7 @@ public function restoreCredit(array $data): LedgerEntry
     public function adjustPayment(Payment $payment, float $newAmount, string $newMethod): void
     {
         DB::transaction(function() use ($payment,$newAmount,$newMethod){
+         Customer::where('tenant_id', $payment->tenant_id)->whereKey($payment->customer_id)->lockForUpdate()->firstOrFail();
          $payment = Payment::lockForUpdate()->findOrFail($payment->id);
 
         // A cancelled invoice settled its money when it was cancelled. Read after the payment

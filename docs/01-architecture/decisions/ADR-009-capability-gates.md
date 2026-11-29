@@ -12,10 +12,11 @@ These rules do not belong to one model. "May this user see cost figures?" applie
 
 ## Decision
 
-Cross-cutting role rules are **named Gates registered in `AppServiceProvider::boot()`**, one Gate per business capability. Two exist:
+Cross-cutting role rules are **named Gates registered in `AppServiceProvider::boot()`**, one Gate per business capability. Three exist:
 
 - `view-cost-data` — `tenant_admin` only. Governs `cost_price`, all seven `profit_margin*` fields, supplier records, supplier pricing, purchase orders, and supplier payments.
 - `view-reports` — `tenant_admin` only. Governs `GET /reports/daily` in full.
+- `give-cash-refund` (added 2026-11-27) — everyone except `store_staff` while the owner has turned staff cash refunds off (`tenants.staff_cash_refunds_enabled`). Governs `POST /customers/{c}/refund`, cash on a customer return, and cash on a cancel. Denies with its own message.
 
 **Amended 2026-09-17**: `view-cost-data` originally included `store_manager`. It no longer does — see Consequences.
 

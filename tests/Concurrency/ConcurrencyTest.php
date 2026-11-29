@@ -510,4 +510,273 @@ class ConcurrencyTest extends TestCase
         $this->assertEquals(60, DB::table('ledger_entries')->where('type', 'CREDIT_PAYOUT')->sum('amount'));
         $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
+
+    /**
+     * D24. The customer has 60 credit, and invoice X (60) paid in cash. The child refunds X's payment
+     * and holds the customer lock: once it commits, the customer has no credit left (balance 0,
+     * X owed again). A sale started meanwhile must read the credit after the refund, so it spends none.
+     * Without the customer lock as its first read, the sale reads a snapshot from before the refund
+     * and spends 60 credit that no longer exists.
+     */
+    public function test_a_sale_never_spends_credit_a_refund_already_took_away(): void
+    {
+        $orderX = $this->actingAs($this->user)->postJson('/api/orders', $this->saleData($this->productA))
+            ->assertStatus(201)->json('id');
+        $paymentId = $this->actingAs($this->user)->postJson('/api/payments', [
+            'order_id' => $orderX, 'customer_id' => $this->customer->id, 'amount' => 60, 'method' => 'cash',
+        ])->assertStatus(201)->json('payment.id');
+        $this->actingAs($this->user)->postJson('/api/payments/auto', [
+            'customer_id' => $this->customer->id, 'amount' => 60, 'method' => 'cash',
+        ])->assertStatus(201);
+
+        $child = $this->startChild([['op' => 'refund', 'data' => [
+            'customer_id' => $this->customer->id, 'store_id' => $this->store->id,
+            'amount' => 60, 'method' => 'cash', 'payment_id_target' => $paymentId,
+        ]]], holdSeconds: 3);
+
+        $saleId = $this->actingAs($this->user)->postJson('/api/orders', $this->saleData($this->productB))
+            ->assertStatus(201)->json('id');
+
+        $this->finish($child);
+
+        $this->assertSame(0, DB::table('payments')->where('order_id', $saleId)->where('method', 'credit')->count(),
+            'The sale spent credit that the refund had already taken away.');
+        $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    /**
+     * D25. Editing a payment changes the balance, so it takes the customer lock before the payment.
+     * The child holds only the customer row; the edit must queue behind it.
+     */
+    public function test_a_payment_edit_waits_for_the_customer_lock(): void
+    {
+        $edited = $this->unpaidOrder(100, now()->subDay());
+        $paymentId = $this->actingAs($this->user)->postJson('/api/payments', [
+            'order_id' => $edited->id, 'customer_id' => $this->customer->id, 'amount' => 40, 'method' => 'cash',
+        ])->assertStatus(201)->json('payment.id');
+
+        $child = $this->startChild([['op' => 'lock_customer', 'data' => ['customer_id' => $this->customer->id]]], holdSeconds: 3);
+
+        $started = microtime(true);
+        $this->actingAs($this->user)->patchJson("/api/payments/{$paymentId}", ['amount' => 30, 'method' => 'cash'])->assertOk();
+        $waited = microtime(true) - $started;
+
+        $this->finish($child);
+
+        $this->assertGreaterThanOrEqual(2.5, $waited, 'The payment edit did not wait for the customer lock.');
+        $this->assertEquals(70, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    /**
+     * Walk-in sales take no customer lock (they never read or spend credit); their stock is protected
+     * by the stock-row locks. Two walk-in sales of the same product at the same moment both succeed,
+     * stock drops by exactly 2 and the walk-in account stays at 0.
+     */
+    public function test_two_walk_in_sales_of_the_same_product_keep_stock_right(): void
+    {
+        $walkIn = Customer::factory()->create(['tenant_id' => $this->tenant->id, 'is_walk_in' => true]);
+        $walkInSale = [
+            'store_id' => $this->store->id, 'customer_id' => $walkIn->id, 'order_date' => now()->toDateString(),
+            'items' => [['product_id' => $this->productA->id, 'quantity' => 1]],
+            'pay_immediately' => true, 'payment_method' => 'cash',
+        ];
+
+        $child = $this->startChild([['op' => 'sale', 'data' => $walkInSale]], holdSeconds: 3);
+
+        $this->actingAs($this->user)->postJson('/api/orders', $walkInSale)->assertStatus(201);
+
+        $this->finish($child);
+
+        $this->assertSame(98, (int) DB::table('inventory')->where('product_id', $this->productA->id)->value('quantity'));
+        $this->assertSame(2, DB::table('orders')->where('customer_id', $walkIn->id)->count());
+        $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $walkIn->id));
+    }
+
+    /**
+     * Lock order customer → invoice → payments → stock → products for the cancel, and customer
+     * first for the sale: a cash cancel and a sale of the same product for the same customer
+     * queue instead of deadlocking, and stock and balance end up right.
+     */
+    public function test_a_sale_and_a_cash_cancel_of_the_same_product_do_not_deadlock(): void
+    {
+        $orderId = $this->actingAs($this->user)->postJson('/api/orders', $this->saleData($this->productA))
+            ->assertStatus(201)->json('id');
+        $this->actingAs($this->user)->postJson('/api/payments', [
+            'order_id' => $orderId, 'customer_id' => $this->customer->id, 'amount' => 60, 'method' => 'cash',
+        ])->assertStatus(201);
+
+        $child = $this->startChild([['op' => 'cancel', 'data' => ['order_id' => $orderId, 'settlement' => 'cash']]], holdSeconds: 3);
+
+        $this->actingAs($this->user)->postJson('/api/orders', $this->saleData($this->productA))->assertStatus(201);
+
+        $this->finish($child);
+
+        $this->assertSame(99, (int) DB::table('inventory')->where('product_id', $this->productA->id)->value('quantity'));
+        $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    // ─── Customer returns (3.5) ─────────────────────────────────────────────
+
+    private function saleOf(Product $product, int $quantity, ?Customer $customer = null, bool $paid = false): int
+    {
+        return $this->actingAs($this->user)->postJson('/api/orders', [
+            'store_id'    => $this->store->id,
+            'customer_id' => ($customer ?? $this->customer)->id,
+            'order_date'  => now()->toDateString(),
+            'items'       => [['product_id' => $product->id, 'quantity' => $quantity]],
+        ] + ($paid ? ['pay_immediately' => true, 'payment_method' => 'cash'] : []))->assertStatus(201)->json('id');
+    }
+
+    private function lineOf(int $orderId): object
+    {
+        return DB::table('order_items')->where('order_id', $orderId)->first();
+    }
+
+    private function returnStep(int $orderId, int $lineId, int $quantity, ?string $settlement = 'credit'): array
+    {
+        return ['op' => 'return', 'data' => [
+            'order_id'   => $orderId,
+            'items'      => [['order_item_id' => $lineId, 'quantity' => $quantity]],
+            'settlement' => $settlement,
+        ]];
+    }
+
+    private function giveBack(int $orderId, int $lineId, int $quantity, ?string $settlement = 'credit')
+    {
+        return $this->actingAs($this->user)->postJson("/api/orders/{$orderId}/returns", [
+            'items'      => [['order_item_id' => $lineId, 'quantity' => $quantity]],
+            'settlement' => $settlement,
+        ]);
+    }
+
+    /** Runs the competing request and proves it queued behind the child's 3-second hold. */
+    private function queued(callable $request)
+    {
+        $started = microtime(true);
+        $result  = $request();
+
+        $this->assertGreaterThanOrEqual(2.5, microtime(true) - $started, 'The request did not wait for the child, so the two never overlapped.');
+
+        return $result;
+    }
+
+    private function stockOf(Product $product): int
+    {
+        return (int) DB::table('inventory')->where('product_id', $product->id)->value('quantity');
+    }
+
+    /**
+     * 3 sold. The child returns 2 and holds; a second return of 2 arrives meanwhile. It must count
+     * the child's 2 once it gets the locks, so only 1 is left and it is refused.
+     */
+    public function test_two_returns_of_one_line_never_take_back_more_than_was_sold(): void
+    {
+        $orderId = $this->saleOf($this->productA, 3);
+        $line    = $this->lineOf($orderId);
+
+        $child  = $this->startChild([$this->returnStep($orderId, $line->id, 2)], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->giveBack($orderId, $line->id, 2));
+        $this->finish($child);
+
+        $second->assertStatus(422)->assertJsonPath('errors.items.0', __('messages.return_quantity_exceeds', [
+            'available' => 1, 'product' => $line->product_name,
+        ]));
+        $this->assertSame(1, DB::table('customer_returns')->count());
+        $this->assertEquals(2, DB::table('customer_return_items')->sum('quantity'));
+        $this->assertSame(99, $this->stockOf($this->productA), 'Stock must come back once: 100 - 3 + 2.');
+    }
+
+    /**
+     * Invoice of 120, unpaid. The child pays it in full and holds; a return of one item (60) arrives.
+     * It must see the payment: nothing is left to offset, so the whole 60 becomes credit and the
+     * invoice is never paid twice.
+     */
+    public function test_a_return_waiting_on_a_payment_does_not_offset_an_invoice_that_is_now_paid(): void
+    {
+        $orderId = $this->saleOf($this->productA, 2);
+        $line    = $this->lineOf($orderId);
+
+        $child  = $this->startChild([$this->directPayment(Order::findOrFail($orderId), 120)], holdSeconds: 3);
+        $return = $this->queued(fn () => $this->giveBack($orderId, $line->id, 1));
+        $this->finish($child);
+
+        $return->assertStatus(201)
+            ->assertJsonPath('data.offset_amount', '0.00')
+            ->assertJsonPath('data.credit_amount', '60.00');
+        $this->assertSame(0, DB::table('payments')->where('method', 'return_offset')->count());
+        $this->assertEquals(120, DB::table('payments')->where('order_id', $orderId)->sum('amount'));
+        $this->assertEquals(-60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    /** The child cancels the invoice and holds; a return on it must be refused once the cancel commits. */
+    public function test_a_return_waiting_on_a_cancel_is_refused(): void
+    {
+        $orderId = $this->saleOf($this->productA, 2);
+        $line    = $this->lineOf($orderId);
+
+        $child  = $this->startChild([['op' => 'cancel', 'data' => ['order_id' => $orderId]]], holdSeconds: 3);
+        $return = $this->queued(fn () => $this->giveBack($orderId, $line->id, 1));
+        $this->finish($child);
+
+        $return->assertStatus(422)->assertJsonPath('errors.order.0', __('messages.return_order_cancelled'));
+        $this->assertSame(0, DB::table('customer_returns')->count());
+        $this->assertSame(100, $this->stockOf($this->productA), 'Stock must come back once, by the cancel.');
+        $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    /** The child takes a return and holds; a cancel of the same invoice must then see it and be refused. */
+    public function test_a_cancel_waiting_on_a_return_is_refused(): void
+    {
+        $orderId = $this->saleOf($this->productA, 2);
+        $line    = $this->lineOf($orderId);
+
+        $child  = $this->startChild([$this->returnStep($orderId, $line->id, 1)], holdSeconds: 3);
+        $cancel = $this->queued(fn () => $this->actingAs($this->user)->postJson("/api/orders/{$orderId}/cancel"));
+        $this->finish($child);
+
+        $cancel->assertStatus(422)->assertJsonPath('errors.order.0', __('messages.order_has_returns_locked'));
+        $this->assertNotSoftDeleted('orders', ['id' => $orderId]);
+        $this->assertSame(99, $this->stockOf($this->productA), 'Only the returned item comes back: 100 - 2 + 1.');
+        $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    /**
+     * A walk-in return locks the walk-in account; walk-in sales don't take that lock but insert an
+     * order for it and lock the same stock row. Both succeed, the stock is exact, the account stays at 0.
+     */
+    public function test_a_walk_in_sale_during_a_walk_in_return_of_the_same_product_keeps_stock_right(): void
+    {
+        $walkIn  = Customer::factory()->create(['tenant_id' => $this->tenant->id, 'is_walk_in' => true]);
+        $orderId = $this->saleOf($this->productA, 2, $walkIn, paid: true);
+        $line    = $this->lineOf($orderId);
+
+        $child = $this->startChild([$this->returnStep($orderId, $line->id, 1, null)], holdSeconds: 3);
+        $this->queued(fn () => $this->saleOf($this->productA, 1, $walkIn, paid: true));
+        $this->finish($child);
+
+        $this->assertSame(98, $this->stockOf($this->productA), 'Stock: 100 - 2 + 1 - 1.');
+        $this->assertEquals(60, DB::table('ledger_entries')->where('type', 'CREDIT_PAYOUT')->sum('amount'));
+        $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $walkIn->id));
+    }
+
+    /**
+     * A paid invoice; the child returns its item for cash and holds (customer, invoice, stock and
+     * product locked). A new sale of the same product for the same customer queues behind it:
+     * no deadlock, no credit spent (the return's credit left as cash), stock exact.
+     */
+    public function test_a_sale_and_a_cash_return_of_the_same_product_do_not_deadlock(): void
+    {
+        $orderId = $this->saleOf($this->productA, 1, paid: true);
+        $line    = $this->lineOf($orderId);
+
+        $child  = $this->startChild([$this->returnStep($orderId, $line->id, 1, 'cash')], holdSeconds: 3);
+        $saleId = $this->queued(fn () => $this->saleOf($this->productA, 1));
+        $this->finish($child);
+
+        $this->assertSame(0, DB::table('payments')->where('order_id', $saleId)->where('method', 'credit')->count(),
+            'The sale spent credit the return paid out in cash.');
+        $this->assertEquals(60, DB::table('ledger_entries')->where('type', 'CREDIT_PAYOUT')->sum('amount'));
+        $this->assertSame(99, $this->stockOf($this->productA), 'Stock: 100 - 1 + 1 - 1.');
+        $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
 }

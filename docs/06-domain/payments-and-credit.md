@@ -4,7 +4,9 @@ A `Payment` row means "value was applied to an order". It is either **real money
 
 ## Schema highlights
 
-`order_id`, `customer_id`, `amount`, `method` (enum, extended 2026-06-19 — check the migration for the current list), `payment_reference` (external transfer/receipt ref), `refunded_amount` (running counter, never decremented in normal flow), `is_auto_reversible`, `paid_at`.
+`order_id`, `customer_id`, `amount`, `method` (enum, extended 2026-06-19 — check the migration for the current list), `payment_reference` (external transfer/receipt ref), `refunded_amount` (running counter, never decremented in normal flow), `is_auto_reversible`, `counts_as_cash`, `customer_return_id`, `paid_at`.
+
+**Return offsets**: a customer return that pays an invoice writes a `method = return_offset` payment (`counts_as_cash = false`, `is_auto_reversible = false`, `customer_return_id` set — a database CHECK ties the method and the link). It settles the invoice but is not money: it can't be refunded or edited, and it doesn't count as cash collected. See [returns.md](../07-business-rules/returns.md).
 
 Effective value of a payment is always **`amount − COALESCE(refunded_amount, 0)`** — every sum in the codebase uses this net form.
 
@@ -36,6 +38,8 @@ Two modes, both capped and both incrementing `refunded_amount`:
 - **Whole order**: cap = order's total net *cash* paid (`cashOnly` scope); distributed FIFO across the order's cash payments.
 
 Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why).
+
+**Staff switch**: while the owner has staff cash refunds turned off (`tenants.staff_cash_refunds_enabled`), store staff get 403 on this endpoint before validation (`give-cash-refund` gate in `RefundCustomerRequest::authorize`). Owners and managers are unaffected.
 
 ## Editing payments
 

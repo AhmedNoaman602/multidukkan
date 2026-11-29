@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Customer;
+use App\Models\CustomerReturn;
 use App\Models\Inventory;
 use App\Models\Order;
 use App\Models\Payment;
@@ -90,6 +91,14 @@ class CancellationSettlementTest extends TestCase
         ], $extra))->assertStatus(201)->json('id');
 
         return Order::findOrFail($id);
+    }
+
+    /** A return made on a different invoice of the customer, whose value went to the invoice under test as an offset. */
+    private function returnOnAnotherInvoice(float $offset): CustomerReturn
+    {
+        return CustomerReturn::factory()->create([
+            'order_id' => $this->sell()->id, 'total_value' => $offset, 'offset_amount' => $offset,
+        ]);
     }
 
     private function payCash(Order $order, float $amount): Payment
@@ -518,6 +527,7 @@ class CancellationSettlementTest extends TestCase
             'customer_id' => $this->customer->id,
             'amount'      => 30,
             'paid_at'     => now(),
+            'customer_return_id' => $this->returnOnAnotherInvoice(30)->id,
         ]);
         $before = $this->snapshot();
 
@@ -651,6 +661,7 @@ class CancellationSettlementTest extends TestCase
         Payment::factory()->returnOffset()->create([
             'tenant_id' => $this->tenant->id, 'order_id' => $order->id,
             'customer_id' => $this->customer->id, 'amount' => 30, 'paid_at' => now(),
+            'customer_return_id' => $this->returnOnAnotherInvoice(30)->id,
         ]);
 
         $this->actingAs($this->admin)->getJson("/api/orders/{$order->id}/cancellation")

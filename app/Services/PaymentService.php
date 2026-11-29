@@ -129,43 +129,13 @@ class PaymentService
         return DB::transaction(function () use ($data, $user) {
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
             $customerId = $customer->id;
-            $remaining  = round((float) $data['amount'], 2);
             $method     = $data['method'];
 
-            // Query all unpaid orders for this customer in chronological order (oldest first).
-            // We use SQL subqueries to fetch orders where the sum of payments is less than the total item cost.
-            // lockForUpdate() so a concurrent payment operation for the same customer (another
-            // auto-payment, or a direct payment's FIFO excess distribution) blocks on these rows
-            // instead of racing on stale "amount owed" figures.
-            $orders = Order::where('customer_id', $customerId)
-                ->where('tenant_id', $user->tenant_id)
-                ->whereUnpaid()
-                ->orderBy('created_at', 'asc')
-                ->lockForUpdate()
-                ->get();
+            $plan      = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, (float) $data['amount']);
+            $remaining = $plan['leftover'];
+            $payments  = [];
 
-            $payments = [];
-
-            // Iterate over each unpaid order and distribute the payment money until it's completely spent.
-            foreach ($orders as $order) {
-                if ($remaining <= 0) break;
-
-                // Calculate total order cost and the total amount already paid. A locking read
-                // (not a plain sum) so it can't reuse a snapshot pinned by an earlier read in
-                // this transaction — see applyFifo for why that matters here too.
-                $orderTotal = $order->total;
-                $alreadyPaid = round(
-                    Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
-                    2
-                );
-                $orderOwed  = round($orderTotal - $alreadyPaid, 2);
-
-                if ($orderOwed <= 0) continue;
-
-                // Determine how much of the remaining payment to allocate to this order.
-                $applyAmount = min($remaining, $orderOwed);
-
-                // Create the Payment record for the allocated amount.
+            foreach ($plan['allocations'] as ['order' => $order, 'amount' => $applyAmount]) {
                 $payment = Payment::create([
                     'tenant_id'   => $user->tenant_id,
                     'order_id'    => $order->id,
@@ -190,8 +160,6 @@ class PaymentService
                     'user_id'     => $user->id,
                 ]);
 
-                // Deduct the allocated amount from our running payment balance.
-                $remaining  = round($remaining - $applyAmount, 2);
                 $payments[] = $payment;
             }
 
@@ -205,7 +173,7 @@ class PaymentService
 
             // If we still have funds left over after paying all outstanding orders, save it as a general credit in the ledger.
             if ($remaining > 0) {
-                $storeId = $user->store_id ?? ($orders->first()?->store_id);
+                $storeId = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
                 $this->ledger->addCredit([
                     'tenant_id'   => $user->tenant_id,
                     'customer_id' => $customerId,
@@ -229,39 +197,9 @@ class PaymentService
         string $method,
         ?string $paymentReference = null,
     ): float {
-        // Query other unpaid orders (excluding the one that was just paid) starting from the oldest.
-        // lockForUpdate() for the same reason as processAutoPayment: this runs nested inside
-        // processDirectPayment's transaction, which already did an earlier plain read (its own
-        // order's payment sum) — that pins this transaction's REPEATABLE READ snapshot, so a
-        // plain sum() here would silently reuse it instead of seeing what the lock unblocks into.
-        $unpaidOrders = Order::where('customer_id', $customerId)
-            ->where('tenant_id', $user->tenant_id)
-            ->where('id', '!=', $excludeOrderId)
-            ->whereUnpaid()
-            ->orderBy('created_at', 'asc')
-            ->lockForUpdate()
-            ->get();
+        $plan = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, $excess, $excludeOrderId);
 
-        $remaining = round($excess, 2);
-
-        // Distribute the excess money chronologically across these other unpaid orders.
-        foreach ($unpaidOrders as $unpaidOrder) {
-            if ($remaining <= 0) break;
-
-            // Calculate the outstanding balance for this order.
-            $orderTotal = $unpaidOrder->total;
-            $alreadyPaid = round(
-                Payment::where('order_id', $unpaidOrder->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
-                2
-            );
-            $orderOwed   = round($orderTotal - $alreadyPaid, 2);
-
-            if ($orderOwed <= 0) continue;
-
-            // Calculate how much we can pay off using the remaining excess.
-            $applyAmount = min($remaining, $orderOwed);
-
-            // Record a payment for this specific order.
+        foreach ($plan['allocations'] as ['order' => $unpaidOrder, 'amount' => $applyAmount]) {
             $fifoPayment = Payment::create([
                 'tenant_id'   => $user->tenant_id,
                 'order_id'    => $unpaidOrder->id,
@@ -285,12 +223,8 @@ class PaymentService
                 'invoice_number' => $unpaidOrder->invoice_number,
                 'user_id'        => $user->id,
             ]);
-
-            // Subtract the applied amount from our running excess total.
-            $remaining = round($remaining - $applyAmount, 2);
         }
 
-        // Return whatever excess amount remains unallocated.
-        return $remaining;
+        return $plan['leftover'];
     }
 }
