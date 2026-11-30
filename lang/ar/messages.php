@@ -114,8 +114,8 @@ return [
     'order_already_fully_paid' => 'الطلب مسدد بالكامل مسبقًا',
     'purchase_order_supplier_mismatch' => 'طلب الشراء هذا لا ينتمي للمورد المحدد',
     'payment_already_reversed' => 'تم عكس هذه الدفعة مسبقًا',
-    'payment_exceeds_order_owed' => 'مبلغ الدفعة (:remaining جنيه) يتجاوز المبلغ المستحق على هذا الطلب (:owed جنيه)',
-    'payment_exceeds_supplier_owed' => 'مبلغ الدفعة (:remaining جنيه) يتجاوز إجمالي المبلغ المستحق لهذا المورد (:owed جنيه)',
+    'supplier_credit_payment_not_reversible' => 'هذه الدفعة مسددة من رصيدك لدى المورد. ألغِ طلب الشراء لاسترداد الرصيد',
+    'supplier_credit_already_used' => 'تم استخدام هذا الرصيد في سداد طلب شراء، لذا لا يمكن عكسه',
     'purchase_order_products_tenant_mismatch' => 'منتج واحد أو أكثر لا ينتمي لهذه المنشأة',
     'purchase_order_supplier_tenant_mismatch' => 'المورد لا ينتمي لهذه المنشأة',
 

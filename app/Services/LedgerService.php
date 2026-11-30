@@ -98,8 +98,52 @@ class LedgerService
             'user_id'        => $data['user_id'] ?? null,
             'reference_type' => 'supplier_payment',
             'reference_id'   => $data['payment_id'],
-            'description' => 'Payment for purchase order ' . $data['invoice_number'],
+            'description' => isset($data['invoice_number'])
+                ? 'Payment for purchase order ' . $data['invoice_number']
+                : 'Payment kept as credit',
         ]);
+    }
+
+    /** Supplier credit used to pay a purchase order; pairs with that payment's SUPPLIER_PAYMENT. */
+    public function consumeSupplierCredit(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'supplier_id'    => $data['supplier_id'],
+            'entity_type'    => 'supplier',
+            'entity_id'      => $data['supplier_id'],
+            'direction'      => 'debit',
+            'type'           => 'SUPPLIER_CREDIT_CONSUMED',
+            'amount'         => $data['amount'],
+            'user_id'        => $data['user_id'] ?? null,
+            'reference_type' => 'supplier_payment',
+            'reference_id'   => $data['payment_id'],
+            'description'    => 'Credit applied to purchase order ' . $data['invoice_number'],
+        ]);
+    }
+
+    /** Supplier credit given back when the purchase order it paid is cancelled. */
+    public function restoreSupplierCredit(array $data): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'supplier_id'    => $data['supplier_id'],
+            'entity_type'    => 'supplier',
+            'entity_id'      => $data['supplier_id'],
+            'direction'      => 'credit',
+            'type'           => 'SUPPLIER_CREDIT_RESTORED',
+            'amount'         => $data['amount'],
+            'user_id'        => $data['user_id'] ?? null,
+            'reference_type' => 'supplier_payment',
+            'reference_id'   => $data['payment_id'],
+            'description'    => 'Credit restored from cancelled purchase order ' . $data['invoice_number'],
+        ]);
+    }
+
+    /** Credit we hold with the supplier: a negative balance, never below zero. */
+    public function supplierAvailableCredit(int $tenantId, int $supplierId): float
+    {
+        return max(0, round(-$this->getSupplierBalance($tenantId, $supplierId), 2));
     }
 
     /**

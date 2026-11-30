@@ -114,8 +114,8 @@ return [
     'order_already_fully_paid' => 'Order is already fully paid',
     'purchase_order_supplier_mismatch' => 'This purchase order does not belong to the selected supplier',
     'payment_already_reversed' => 'This payment has already been reversed',
-    'payment_exceeds_order_owed' => 'Payment amount (:remaining EGP) exceeds the amount owed on this order (:owed EGP)',
-    'payment_exceeds_supplier_owed' => 'Payment amount (:remaining EGP) exceeds the total amount owed to this supplier (:owed EGP)',
+    'supplier_credit_payment_not_reversible' => 'This payment was made from your credit with the supplier. Cancel the purchase order to get the credit back',
+    'supplier_credit_already_used' => 'This credit has already been used to pay a purchase order, so it can no longer be reversed',
     'purchase_order_products_tenant_mismatch' => 'One or more products do not belong to this tenant',
     'purchase_order_supplier_tenant_mismatch' => 'Supplier does not belong to this tenant',
 

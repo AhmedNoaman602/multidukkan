@@ -41,7 +41,7 @@ class SupplierController extends Controller
 
     $balances = $this->ledgerService->getBalancesForSuppliers($user->tenant_id, $supplierIds);
 
-    $totalOwed = max(0, round(array_sum($balances), 2));
+    $totalOwed = round(array_sum(array_filter($balances, fn ($balance) => $balance > 0)), 2);
 
     $perPage = $request->per_page === 'all' ? max(count($supplierIds), 1) : 20;
 
