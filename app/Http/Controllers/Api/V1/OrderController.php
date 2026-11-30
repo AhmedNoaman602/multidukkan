@@ -8,6 +8,7 @@ use App\Services\LedgerService;
 use App\Services\OrderService;
 use App\Http\Resources\OrderResource;
 use App\Http\Requests\CancelOrderRequest;
+use App\Http\Requests\ListOrdersRequest;
 use App\Http\Requests\StoreOrderRequest;
 use App\Http\Requests\UpdateOrderRequest;
 use App\Models\Order;
@@ -22,11 +23,12 @@ class OrderController extends Controller
         protected LedgerService $ledger,
     ) {}
 
-    public function index(Request $request)
+    public function index(ListOrdersRequest $request)
 {
     $this->authorize('viewAny', Order::class);
 
     $user = auth()->user();
+    $filters = $request->validated();
 
     // Dropdowns and the filter below all key off order_date — the business date on the
     // order, which is what "show me August" means to the shop.
@@ -46,13 +48,15 @@ class OrderController extends Controller
     // Extract base query into variable so we can clone it for stats
     $query = Order::where('tenant_id', $user->tenant_id)
     ->when($user->store_id, fn($q) => $q->where('store_id', $user->store_id))
-    ->when($request->search, function ($q) use ($request) {
-        $q->where(function ($q) use ($request) {
-            $q->where('invoice_number', 'like', "%$request->search%")
+    ->when($filters['search'] ?? null, function ($q, $search) {
+        $q->where(function ($q) use ($search) {
+            $q->where('invoice_number', 'like', "%$search%")
               ->orWhereHas('customer', fn($q) =>
-                  $q->where('name', 'like', "%$request->search%"));
+                  $q->where('name', 'like', "%$search%"));
         });
     })
+    ->when($filters['product_id'] ?? null, fn ($q, $productId) =>
+        $q->whereHas('items', fn ($items) => $items->where('product_id', $productId)))
     ->tap(fn($q) => LocalDateRange::applyCalendarDate($q, $request, 'order_date', LocalDateRange::businessTimezone()));
 
 
