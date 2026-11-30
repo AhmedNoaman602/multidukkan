@@ -78,6 +78,7 @@ class OrderResource extends JsonResource
         'items_count' => $this->items->sum(fn($item) => $item->baseQuantity()),
         'items'      => $this->items->map(fn($item) => [
             'id' => $item->id,
+            'product_id' => $item->product_id,
             'product_name' => $item->product_name,
             'warehouse_name' => $item->warehouse?->name ?? '—',
             'quantity'     => $item->quantity,

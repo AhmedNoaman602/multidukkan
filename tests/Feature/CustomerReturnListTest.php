@@ -159,6 +159,29 @@ class CustomerReturnListTest extends TestCase
         $this->list($this->admin, ['search' => $other->name])->assertJsonPath('meta.total', 0);
     }
 
+    public function test_search_finds_a_return_by_the_name_of_a_product_it_returned(): void
+    {
+        $saw   = Product::factory()->create(['tenant_id' => $this->tenant->id, 'name' => 'Saw', 'price' => 80, 'cost_price' => 30, 'unit' => 'piece']);
+        $shelf = Warehouse::where('store_id', $this->storeA->id)->firstOrFail();
+        Inventory::factory()->create(['tenant_id' => $this->tenant->id, 'warehouse_id' => $shelf->id, 'product_id' => $saw->id, 'quantity' => 50]);
+
+        $orderId = $this->actingAs($this->admin)->postJson('/api/orders', [
+            'store_id'    => $this->storeA->id,
+            'customer_id' => $this->customer->id,
+            'order_date'  => $this->today(),
+            'items'       => [['product_id' => $this->hammer->id, 'quantity' => 1], ['product_id' => $saw->id, 'quantity' => 1]],
+        ])->assertStatus(201)->json('id');
+        $sawLine = Order::with('items')->findOrFail($orderId)->items->firstWhere('product_id', $saw->id);
+
+        $sawReturnId = $this->actingAs($this->admin)->postJson("/api/orders/{$orderId}/returns", [
+            'items' => [['order_item_id' => $sawLine->id, 'quantity' => 1]], 'settlement' => 'credit',
+        ])->assertStatus(201)->json('data.id');
+        $hammerReturnId = $this->giveBack($this->sell($this->storeA));
+
+        $this->assertSame([$sawReturnId], $this->returnsListed($this->list($this->admin, ['search' => 'Sa'])));
+        $this->assertSame([$hammerReturnId], $this->returnsListed($this->list($this->admin, ['search' => 'Hamm'])));
+    }
+
     public function test_the_date_filter_uses_the_return_date(): void
     {
         $returnId  = $this->giveBack($this->sell($this->storeA));

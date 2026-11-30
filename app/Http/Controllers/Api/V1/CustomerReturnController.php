@@ -29,7 +29,8 @@ class CustomerReturnController extends Controller
             ->when($filters['search'] ?? null, fn ($q, $search) => $q->where(fn ($w) => $w
                 ->where('return_number', 'like', "%{$search}%")
                 ->orWhereHas('order', fn ($o) => $o->withTrashed()->where('invoice_number', 'like', "%{$search}%"))
-                ->orWhereHas('customer', fn ($c) => $c->withTrashed()->where('name', 'like', "%{$search}%"))))
+                ->orWhereHas('customer', fn ($c) => $c->withTrashed()->where('name', 'like', "%{$search}%"))
+                ->orWhereHas('items.orderItem', fn ($i) => $i->where('product_name', 'like', "%{$search}%"))))
             ->tap(fn ($q) => LocalDateRange::applyCalendarDate($q, $request, 'return_date', LocalDateRange::businessTimezone()));
 
         $returns = $filtered()
