@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Services\CustomerReturnService;
 use App\Services\ExpenseService;
 use App\Services\LedgerService;
 use App\Support\LocalDateRange;
@@ -18,6 +19,7 @@ class ReportController extends Controller
     public function __construct(
         protected ExpenseService $expenseService,
         protected LedgerService $ledger,
+        protected CustomerReturnService $returns,
     ) {}
 
     public function daily(Request $request)
@@ -42,6 +44,7 @@ class ReportController extends Controller
             LocalDateRange::endOfDay($to, $timezone),
         );
         $totalExpenses = $this->expenseService->getTotalForPeriod($tenantId, $from, $to);
+        $returns = $this->returns->reportTotals($tenantId, $from, $to);
         $perPage = $isPrint ? PHP_INT_MAX : ($request->per_page ?? 10);
 
 
@@ -50,7 +53,7 @@ class ReportController extends Controller
             // times in the same day the totals were calculated for, instead of each
             // side deciding independently.
             'business_timezone'   => $timezone,
-            'summary'             => $this->buildSummary($orders, $unpaid, $payments, $outflows, $totalExpenses),
+            'summary'             => $this->buildSummary($orders, $unpaid, $payments, $outflows, $totalExpenses, $returns),
             'missing_cost_prices' => $this->countMissingCostPrices($orders),
             'profit_by_order'     => $this->paginate($this->buildProfitByOrder($orders),            $request->order_page    ?? 1, $perPage),
             'payments_history'    => $this->paginate($this->buildPaymentsHistory($cashPayments),        $request->payment_page  ?? 1, $perPage),
@@ -91,18 +94,28 @@ private function fetchOrders(int $tenantId, string $from, string $to): Collectio
 
     // ─── Builders ─────────────────────────────────────────────────────────────
 
-private function buildSummary(Collection $orders, float $unpaid, Collection $payments, array $outflows, float $totalExpenses): array {
+private function buildSummary(Collection $orders, float $unpaid, Collection $payments, array $outflows, float $totalExpenses, array $returns): array {
     $totalRevenue   = $orders->sum(fn($o) => $this->calcOrderTotal($o));
     $settlement     = $this->ledger->settlementBreakdown($payments);
-    // Same per-order profit as buildProfitByOrder, so the summary always equals the sum of
-    // the orders: the charged total (after discount / manual_total) minus cost. Orders with an
-    // unknown cost stay in revenue but are left out of profit and reported on their own.
+    // Sales profit equals the sum of profit_by_order; returns are then taken off on their own dates.
     $costs = $orders->mapWithKeys(fn($o) => [$o->id => $this->orderCost($o)]);
     [$costKnown, $costUnknown] = $orders->partition(fn($o) => $costs[$o->id] !== null);
-    $grossProfit    = $costKnown->sum(fn($o) => $this->calcOrderTotal($o) - $costs[$o->id]);
+    $salesProfit    = $costKnown->sum(fn($o) => $this->calcOrderTotal($o) - $costs[$o->id]);
+    $grossProfit    = $salesProfit - $returns['profit_reversed'];
 
            return [
             'total_revenue'   => round($totalRevenue, 2),
+            'returns_value'                => $returns['value'],
+            'returns_count'                => $returns['count'],
+            'returns_reversed_value'       => $returns['reversed_value'],
+            'returns_reversed_count'       => $returns['reversed_count'],
+            'net_revenue'                  => round($totalRevenue - $returns['value'] + $returns['reversed_value'], 2),
+            'sales_gross_profit'           => round($salesProfit, 2),
+            'returns_original_cost'        => $returns['original_cost'],
+            'returns_profit_reversed'      => $returns['profit_reversed'],
+            'returns_cost_difference'      => $returns['cost_difference'],
+            'returns_excluded_from_profit' => $returns['excluded_value'],
+            'returns_excluded_count'       => $returns['excluded_count'],
             'total_collected'          => $settlement['cash'],
             'total_credit_settlements' => $settlement['credit'],
             'total_return_offsets'     => $settlement['return_offsets'],

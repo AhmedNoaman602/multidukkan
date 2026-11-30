@@ -72,11 +72,11 @@ A return locks in the same order as every other money operation: customer → in
 
 - Undoing a return.
 - Supplier / purchase-order returns.
-- Returns in the daily report and profit: a cash return appears on the daily report under "Credit paid out"; invoice profit does not deduct returns.
+- Returns on the dashboard: `today_sales` still counts gross sales. The daily report counts returns on their return date ([Financial Calculations](financial-calculations.md#returns-in-reports-customerreturnservicereporttotals)); the per-invoice profit does not deduct them.
 - A printed return slip.
 
 ---
 **Related documents**: [Payments & Credit](../06-domain/payments-and-credit.md), [Ledger](../06-domain/ledger.md), [Financial Calculations](financial-calculations.md), [Order Lifecycle](order-lifecycle.md), [Inventory](../06-domain/inventory-and-warehouses.md), [ADR-009](../01-architecture/decisions/ADR-009-capability-gates.md).
-**Future improvements**: undo, supplier returns, returns reporting, return slip.
+**Future improvements**: undo, supplier returns, returns on the dashboard, return slip.
 **Open questions**: none recorded here.
 **Last review checklist**: [x] every statement matches shipped code, [x] nothing planned is described as built. Last reviewed: 2026-11-29.
