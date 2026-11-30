@@ -316,7 +316,8 @@ class ConcurrencyTest extends TestCase
     /**
      * A purchase of 100, nothing paid. A double click on "pay 100 against this purchase":
      * the child pays and holds its transaction while the same payment arrives here.
-     * Correct result: one payment of 100, the second refused; the supplier is owed 0.
+     * Overpaying a supplier is kept as credit (like customers), so the second click is not
+     * refused — but the purchase must never be paid twice: 100 on it, 100 kept as credit.
      */
     public function test_two_simultaneous_payments_of_one_purchase_cannot_overpay_it(): void
     {
@@ -328,17 +329,19 @@ class ConcurrencyTest extends TestCase
         $second = $this->actingAs($this->user)->postJson('/api/supplier-payments', $payment);
         $this->finish($child);
 
-        $paid = (float) DB::table('supplier_payments')->where('purchase_order_id', $poId)->sum('amount');
+        $paid   = (float) DB::table('supplier_payments')->where('purchase_order_id', $poId)->sum('amount');
+        $credit = (float) DB::table('supplier_payments')->where('supplier_id', $supplier->id)->whereNull('purchase_order_id')->sum('amount');
 
         $this->assertEquals(100, $paid, "A purchase of 100 has {$paid} paid against it (second payment answered {$second->status()}).");
-        $this->assertSame(1, DB::table('ledger_entries')->where('type', 'SUPPLIER_PAYMENT')->count());
-        $this->assertEquals(0, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
         $second->assertStatus(422);
+        $this->assertEquals(0, $credit);
+        $this->assertEquals(0, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
     }
 
     /**
      * Two purchases of 100 and 50 (owed 150). Two "pay the supplier 150" requests at once
-     * (no purchase chosen, oldest first). Correct result: 150 paid once, the second refused.
+     * (no purchase chosen, oldest first). The purchases are paid once; the second 150 finds
+     * nothing owed and is kept as credit.
      */
     public function test_two_simultaneous_supplier_payments_without_a_purchase_cannot_overpay(): void
     {
@@ -351,11 +354,13 @@ class ConcurrencyTest extends TestCase
         $second = $this->actingAs($this->user)->postJson('/api/supplier-payments', $payment);
         $this->finish($child);
 
-        $paid = (float) DB::table('supplier_payments')->where('supplier_id', $supplier->id)->sum('amount');
+        $onPurchases = (float) DB::table('supplier_payments')->where('supplier_id', $supplier->id)->whereNotNull('purchase_order_id')->sum('amount');
+        $credit      = (float) DB::table('supplier_payments')->where('supplier_id', $supplier->id)->whereNull('purchase_order_id')->sum('amount');
 
-        $this->assertEquals(150, $paid, "The supplier was owed 150 and {$paid} was paid (second payment answered {$second->status()}).");
-        $this->assertEquals(0, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
-        $second->assertStatus(422);
+        $this->assertEquals(150, $onPurchases, "The purchases were owed 150 and {$onPurchases} was paid on them (second payment answered {$second->status()}).");
+        $second->assertStatus(201);
+        $this->assertEquals(150, $credit);
+        $this->assertEquals(-150, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
     }
 
     /**

@@ -22,7 +22,11 @@ class PurchaseOrderService
     /**
      * Create a new class instance.
      */
-    public function __construct(protected InventoryService $inventory, protected LedgerService $ledger) {}
+    public function __construct(
+        protected InventoryService $inventory,
+        protected LedgerService $ledger,
+        protected SupplierPaymentService $supplierPayments,
+    ) {}
 
     private function generateInvoiceNumber(int $tenantId): string
     {
@@ -78,7 +82,7 @@ class PurchaseOrderService
         return DB::transaction(function () use ($data) {
             $user = auth()->user();
 
-            $supplier = Supplier::where('id', $data['supplier_id'])->where('tenant_id', $user->tenant_id)->first();
+            $supplier = Supplier::where('id', $data['supplier_id'])->where('tenant_id', $user->tenant_id)->lockForUpdate()->first();
             $productIds = collect($data['items'])->pluck('product_id')->unique();
             $products = Product::whereIn('id', $productIds)->where('tenant_id', $user->tenant_id)->get()->keyBy('id');
 
@@ -221,6 +225,8 @@ class PurchaseOrderService
             $supplier->syncProducts($syncData);
             $purchaseOrder->update(['total' => Money::total($totalAmount)]);
 
+            $creditAvailable = $this->ledger->supplierAvailableCredit($user->tenant_id, $supplier->id);
+
             $this->ledger->purchaseCharge([
                 'tenant_id' => $purchaseOrder->tenant_id,
                 'supplier_id' => $purchaseOrder->supplier_id,
@@ -229,6 +235,8 @@ class PurchaseOrderService
                 'total' => $purchaseOrder->total,
                 'user_id' => $user->id,
             ]);
+
+            $this->supplierPayments->applyCreditToPurchaseOrder($purchaseOrder, $creditAvailable, $user);
 
             return $purchaseOrder;
         }, attempts: 3);
@@ -270,6 +278,7 @@ class PurchaseOrderService
     public function cancelPurchaseOrder(PurchaseOrder $purchaseOrder, User $user): void
     {
         DB::transaction(function () use ($purchaseOrder, $user) {
+            Supplier::whereKey($purchaseOrder->supplier_id)->lockForUpdate()->first();
             $purchaseOrder = PurchaseOrder::withTrashed()->lockForUpdate()->findOrFail($purchaseOrder->id);
 
             if ($purchaseOrder->trashed()) {
@@ -294,6 +303,8 @@ class PurchaseOrderService
                 'amount' => $chargeAmount,
                 'user_id' => $user->id,
             ]);
+
+            $this->supplierPayments->restoreCreditOf($purchaseOrder, $user);
 
             $purchaseOrder->delete();
         });

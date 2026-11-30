@@ -10,114 +10,127 @@ use App\Services\LedgerService;
 use Illuminate\Validation\ValidationException;
 class SupplierPaymentService
 {
-    /**
-     * Create a new class instance.
-     */
     public function __construct(protected LedgerService $ledger){}
 
+    /**
+     * Same rules as customer payments: the chosen purchase order first, then the oldest unpaid
+     * ones, and whatever is left is kept as credit with the supplier (a row with no purchase order).
+     */
     public function processSupplierPayment(array $data , User $user) : array {
         return DB::transaction(function () use ($data , $user) {
             Supplier::where('tenant_id', $user->tenant_id)->whereKey($data['supplier_id'])->lockForUpdate()->firstOrFail();
 
-            $supplierId = $data['supplier_id'];
-            $remaining = round((float)$data['amount'],2);
+            $supplierId = (int) $data['supplier_id'];
+            $remaining  = round((float) $data['amount'], 2);
+            $payments   = [];
+            $chosenId   = null;
 
-            // Direct payment to a specific order
-if (!empty($data['purchase_order_id'])) {
-    $order = PurchaseOrder::lockForUpdate()->with('supplierPayments')->findOrFail($data['purchase_order_id']);
+            if (!empty($data['purchase_order_id'])) {
+                $order = PurchaseOrder::lockForUpdate()->findOrFail($data['purchase_order_id']);
 
-    if ((int) $order->supplier_id !== (int) $supplierId) {
-        throw ValidationException::withMessages([
-            'purchase_order_id' => __('messages.purchase_order_supplier_mismatch')
-        ]);
-    }
+                if ((int) $order->supplier_id !== $supplierId) {
+                    throw ValidationException::withMessages([
+                        'purchase_order_id' => __('messages.purchase_order_supplier_mismatch')
+                    ]);
+                }
 
-    $orderOwed = round($order->total - $order->supplierPayments->sum('amount'), 2);
+                $orderOwed = $this->owedOn($order);
 
-    if ($remaining > $orderOwed) {
-    throw ValidationException::withMessages([
-        'amount' => __('messages.payment_exceeds_order_owed', ['remaining' => $remaining, 'owed' => $orderOwed])
-    ]);
-}
+                if ($orderOwed <= 0) {
+                    throw ValidationException::withMessages([
+                        'amount' => __('messages.order_already_fully_paid'),
+                    ]);
+                }
 
-    $applyAmount = $remaining;
+                $applyAmount = min($remaining, $orderOwed);
+                $payments[]  = $this->recordPayment($order, $supplierId, $applyAmount, $data['method'], $user);
+                $remaining   = round($remaining - $applyAmount, 2);
+                $chosenId    = $order->id;
+            }
 
-    $payment = SupplierPayment::create([
-        'tenant_id'         => $user->tenant_id,
-        'purchase_order_id' => $order->id,
-        'supplier_id'       => $supplierId,
-        'amount'            => $applyAmount,
-        'method'            => $data['method'],
-        'paid_at'           => now(),
-    ]);
+            if ($remaining > 0) {
+                $orders = PurchaseOrder::where('supplier_id', $supplierId)
+                    ->where('tenant_id', $user->tenant_id)
+                    ->when($chosenId !== null, fn ($query) => $query->whereKeyNot($chosenId))
+                    ->whereUnpaid()
+                    ->orderBy('created_at')
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
 
-    $this->ledger->applySupplierPayment([
-        'tenant_id'         => $user->tenant_id,
-        'purchase_order_id' => $order->id,
-        'supplier_id'       => $supplierId,
-        'payment_id'        => $payment->id,
-        'amount'            => $applyAmount,
-        'invoice_number'   => $order->invoice_number,
-        'user_id'           => $user->id,
-    ]);
+                foreach ($orders as $order) {
+                    if ($remaining <= 0) break;
 
-    return [$payment];
-}
+                    $orderOwed = $this->owedOn($order);
+                    if ($orderOwed <= 0) continue;
 
-            $PurchaseOrders = PurchaseOrder::where('supplier_id', $supplierId)
-    ->where('tenant_id', $user->tenant_id)
-    ->whereUnpaid()
-    ->with('supplierPayments')
-    ->orderBy('created_at', 'asc')
-    ->lockForUpdate()
-    ->get();
+                    $applyAmount = min($remaining, $orderOwed);
+                    $payments[]  = $this->recordPayment($order, $supplierId, $applyAmount, $data['method'], $user);
+                    $remaining   = round($remaining - $applyAmount, 2);
+                }
+            }
 
-    $totalOwed = round($PurchaseOrders->sum(fn($o) => $o->total - $o->supplierPayments->sum('amount')), 2);
+            if ($remaining > 0) {
+                $payments[] = $this->recordPayment(null, $supplierId, $remaining, $data['method'], $user);
+            }
 
-if ($remaining > $totalOwed) {
-    throw ValidationException::withMessages([
-        'amount' => __('messages.payment_exceeds_supplier_owed', ['remaining' => $remaining, 'owed' => $totalOwed])
-    ]);
-}
-
-    $payments = [];
-    foreach($PurchaseOrders as $order){
-        if($remaining <=0) break;
-
-        $orderTotal = $order->total;
-        $alreadyPaid = $order->supplierPayments->sum('amount');
-        $orderOwed = round($orderTotal - $alreadyPaid, 2);
-
-        if($orderOwed <=0) continue;
-
-        $applyAmount = min($remaining, $orderOwed);
-
-        $payment = SupplierPayment::create([
-            'tenant_id' => $user->tenant_id,
-            'purchase_order_id' => $order->id,
-            'supplier_id' => $supplierId,
-            'amount' => $applyAmount,
-            'method' => $data['method'],
-            'paid_at' => now(),
-        ]);
-
-        $this->ledger->applySupplierPayment([
-            'tenant_id' => $user->tenant_id,
-            'purchase_order_id' => $order->id,
-            'supplier_id' => $supplierId,
-            'payment_id' => $payment->id,
-            'amount' => $applyAmount,
-            'invoice_number'=> $order->invoice_number,
-            'user_id' => $user->id,
-        ]);
-
-        $remaining = round($remaining - $applyAmount, 2);
-        $payments[] = $payment;
-    }
-
-    return $payments;
-            
+            return $payments;
         });
+    }
+
+    /**
+     * A new purchase order spends the supplier's credit first, like a new invoice spends a
+     * customer's. The caller holds the supplier lock and has already posted the PURCHASE_CHARGE;
+     * $creditAvailable is read before that charge.
+     */
+    public function applyCreditToPurchaseOrder(PurchaseOrder $order, float $creditAvailable, User $user): ?SupplierPayment
+    {
+        $applyAmount = round(min($creditAvailable, (float) $order->total), 2);
+
+        if ($applyAmount <= 0) {
+            return null;
+        }
+
+        $payment = $this->recordPayment($order, $order->supplier_id, $applyAmount, 'credit', $user);
+
+        $this->ledger->consumeSupplierCredit([
+            'tenant_id'      => $order->tenant_id,
+            'supplier_id'    => $order->supplier_id,
+            'payment_id'     => $payment->id,
+            'amount'         => $applyAmount,
+            'invoice_number' => $order->invoice_number,
+            'user_id'        => $user->id,
+        ]);
+
+        return $payment;
+    }
+
+    /**
+     * Cancelling a purchase order gives back the credit that paid it. Cash payments still block
+     * the cancellation (PurchaseOrderObserver), so only credit rows are undone here.
+     */
+    public function restoreCreditOf(PurchaseOrder $order, User $user): void
+    {
+        $creditPayments = SupplierPayment::where('purchase_order_id', $order->id)
+            ->where('method', 'credit')
+            ->lockForUpdate()
+            ->get();
+
+        foreach ($creditPayments as $payment) {
+            $entry = [
+                'tenant_id'      => $payment->tenant_id,
+                'supplier_id'    => $payment->supplier_id,
+                'payment_id'     => $payment->id,
+                'amount'         => $payment->amount,
+                'invoice_number' => $order->invoice_number,
+                'user_id'        => $user->id,
+            ];
+
+            $this->ledger->reverseSupplierPayment($entry);
+            $this->ledger->restoreSupplierCredit($entry);
+
+            $payment->delete();
+        }
     }
 
     /**
@@ -130,10 +143,21 @@ if ($remaining > $totalOwed) {
     public function reversePayment(SupplierPayment $payment, User $user): void
     {
         DB::transaction(function () use ($payment, $user) {
+            Supplier::where('tenant_id', $payment->tenant_id)->whereKey($payment->supplier_id)->lockForUpdate()->first();
+
             $locked = SupplierPayment::where('id', $payment->id)->lockForUpdate()->first();
 
             if (! $locked) {
                 throw new \InvalidArgumentException(__('messages.payment_already_reversed'));
+            }
+
+            if ($locked->method === 'credit') {
+                throw new \InvalidArgumentException(__('messages.supplier_credit_payment_not_reversible'));
+            }
+
+            if ($locked->purchase_order_id === null
+                && $this->ledger->supplierAvailableCredit($locked->tenant_id, $locked->supplier_id) < (float) $locked->amount) {
+                throw new \InvalidArgumentException(__('messages.supplier_credit_already_used'));
             }
 
             $this->ledger->reverseSupplierPayment([
@@ -147,5 +171,35 @@ if ($remaining > $totalOwed) {
 
             $locked->delete();
         });
+    }
+
+    private function owedOn(PurchaseOrder $order): float
+    {
+        $alreadyPaid = round((float) SupplierPayment::where('purchase_order_id', $order->id)->sum('amount'), 2);
+
+        return round($order->total - $alreadyPaid, 2);
+    }
+
+    private function recordPayment(?PurchaseOrder $order, int $supplierId, float $amount, string $method, User $user): SupplierPayment
+    {
+        $payment = SupplierPayment::create([
+            'tenant_id'         => $user->tenant_id,
+            'purchase_order_id' => $order?->id,
+            'supplier_id'       => $supplierId,
+            'amount'            => $amount,
+            'method'            => $method,
+            'paid_at'           => now(),
+        ]);
+
+        $this->ledger->applySupplierPayment([
+            'tenant_id'      => $user->tenant_id,
+            'supplier_id'    => $supplierId,
+            'payment_id'     => $payment->id,
+            'amount'         => $amount,
+            'invoice_number' => $order?->invoice_number,
+            'user_id'        => $user->id,
+        ]);
+
+        return $payment;
     }
 }

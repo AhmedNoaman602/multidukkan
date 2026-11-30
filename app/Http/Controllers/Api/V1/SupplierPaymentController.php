@@ -21,6 +21,7 @@ class SupplierPaymentController extends Controller
         $user = auth()->user();
 
         $payments = SupplierPayment::where('tenant_id', $user->tenant_id)
+        ->where('method', '!=', 'credit')
         ->tap(fn($q) => LocalDateRange::apply($q, $request->merge([
             'date_exact' => $request->input('date'),
         ]), 'created_at', LocalDateRange::businessTimezone()))
