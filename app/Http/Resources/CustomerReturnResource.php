@@ -17,12 +17,26 @@ class CustomerReturnResource extends JsonResource
             'return_date'   => $this->return_date?->toDateString(),
             'status'        => $this->status,
             'store_id'      => $this->store_id,
-            'order'         => $this->whenLoaded('order', fn () => ['id' => $this->order->id, 'invoice_number' => $this->order->invoice_number]),
-            'customer'      => $this->whenLoaded('customer', fn () => ['id' => $this->customer->id, 'name' => $this->customer->name]),
+            'order'         => $this->whenLoaded('order', fn () => [
+                'id'             => $this->order->id,
+                'invoice_number' => $this->order->invoice_number,
+                'order_date'     => $this->order->order_date,
+            ]),
+            'customer'      => $this->whenLoaded('customer', fn () => [
+                'id'         => $this->customer->id,
+                'name'       => $this->customer->name,
+                'phone'      => $this->customer->phone,
+                'is_walk_in' => (bool) $this->customer->is_walk_in,
+            ]),
+            'store'         => $this->whenLoaded('store', fn () => ['id' => $this->store->id, 'name' => $this->store->name]),
             'total_value'   => $this->total_value,
             'offset_amount' => $this->offset_amount,
             'cash_amount'   => $this->cash_amount,
             'credit_amount' => $this->credit_amount,
+            'offsets'       => $this->whenLoaded('payments', fn () => $this->payments
+                ->where('method', 'return_offset')
+                ->map(fn ($p) => ['invoice_number' => $p->order?->invoice_number, 'amount' => $p->amount])
+                ->values()),
             'notes'         => $this->notes,
             'creator'       => $this->creator ? ['id' => $this->creator->id, 'name' => $this->creator->name] : null,
             'items'         => $this->items->map(fn ($item) => [

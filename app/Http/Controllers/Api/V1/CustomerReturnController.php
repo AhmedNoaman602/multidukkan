@@ -7,7 +7,6 @@ use App\Http\Requests\ListCustomerReturnsRequest;
 use App\Http\Requests\StoreCustomerReturnRequest;
 use App\Http\Resources\CustomerReturnPreviewResource;
 use App\Http\Resources\CustomerReturnResource;
-use App\Http\Resources\InvoiceReturnsResource;
 use App\Models\CustomerReturn;
 use App\Models\Order;
 use App\Services\CustomerReturnService;
@@ -33,30 +32,15 @@ class CustomerReturnController extends Controller
                 ->orWhereHas('customer', fn ($c) => $c->withTrashed()->where('name', 'like', "%{$search}%"))))
             ->tap(fn ($q) => LocalDateRange::applyCalendarDate($q, $request, 'return_date', LocalDateRange::businessTimezone()));
 
-        $invoices = $filtered()
-            ->select('order_id')
-            ->selectRaw('MAX(id) as latest_return_id')
-            ->groupBy('order_id')
-            ->orderByDesc('latest_return_id')
-            ->paginate(20);
-
-        $returnsByInvoice = $filtered()
-            ->whereIn('order_id', $invoices->pluck('order_id'))
-            ->with(['items.orderItem:id,product_name,unit_name', 'creator:id,name'])
+        $returns = $filtered()
+            ->with([
+                'items.orderItem:id,product_name,unit_name',
+                'creator:id,name',
+                'order' => fn ($q) => $q->withTrashed()->select('id', 'invoice_number', 'order_date'),
+                'customer' => fn ($q) => $q->withTrashed()->select('id', 'name', 'phone', 'is_walk_in'),
+            ])
             ->orderByDesc('id')
-            ->get()
-            ->groupBy('order_id');
-
-        $orders = Order::withTrashed()
-            ->whereIn('id', $invoices->pluck('order_id'))
-            ->with(['customer' => fn ($c) => $c->withTrashed()->select('id', 'name')])
-            ->get(['id', 'invoice_number', 'customer_id'])
-            ->keyBy('id');
-
-        $rows = $invoices->getCollection()->map(fn ($invoice) => [
-            'order'   => $orders->get($invoice->order_id),
-            'returns' => $returnsByInvoice->get($invoice->order_id, collect()),
-        ]);
+            ->paginate(20);
 
         $totals = $filtered()
             ->where('status', CustomerReturn::STATUS_POSTED)
@@ -66,11 +50,11 @@ class CustomerReturnController extends Controller
         $money = fn ($amount) => number_format((float) $amount, 2, '.', '');
 
         return response()->json([
-            'data' => InvoiceReturnsResource::collection($rows)->resolve(),
+            'data' => CustomerReturnResource::collection($returns->getCollection())->resolve(),
             'meta' => [
-                'current_page' => $invoices->currentPage(),
-                'last_page'    => $invoices->lastPage(),
-                'total'        => $invoices->total(),
+                'current_page' => $returns->currentPage(),
+                'last_page'    => $returns->lastPage(),
+                'total'        => $returns->total(),
             ],
             'totals' => [
                 'count'         => (int) $totals->count,
@@ -87,6 +71,20 @@ class CustomerReturnController extends Controller
                 ->map(fn ($year) => (int) $year)
                 ->values(),
         ]);
+    }
+
+    public function show(CustomerReturn $customerReturn)
+    {
+        $this->authorize('view', $customerReturn);
+
+        return new CustomerReturnResource($customerReturn->load([
+            'items.orderItem',
+            'order' => fn ($q) => $q->withTrashed(),
+            'customer',
+            'store',
+            'creator',
+            'payments.order' => fn ($q) => $q->withTrashed()->select('id', 'invoice_number'),
+        ]));
     }
 
     public function store(StoreCustomerReturnRequest $request, Order $order)
