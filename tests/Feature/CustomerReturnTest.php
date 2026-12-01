@@ -190,6 +190,33 @@ class CustomerReturnTest extends TestCase
         $this->assertEquals(-20, $this->balance());
     }
 
+    public function test_the_return_pays_its_own_invoice_before_older_debts(): void
+    {
+        $older = $this->sell([['product_id' => $this->nails->id, 'quantity' => 6]]);
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+
+        $returnId = $this->giveBack($order, [[$this->line($order, $this->hammer), 1]])->assertStatus(201)->json('data.id');
+
+        $this->assertDatabaseHas('payments', ['order_id' => $order->id, 'method' => 'return_offset', 'amount' => 50, 'customer_return_id' => $returnId]);
+        $this->assertDatabaseMissing('payments', ['order_id' => $older->id, 'method' => 'return_offset']);
+        $this->assertDatabaseHas('customer_returns', ['id' => $returnId, 'total_value' => 50, 'offset_amount' => 50, 'credit_amount' => 0]);
+        $this->assertEquals(80, $this->balance());
+    }
+
+    public function test_after_its_own_invoice_the_rest_pays_older_debts_oldest_first(): void
+    {
+        $older = $this->sell([['product_id' => $this->nails->id, 'quantity' => 6]]);
+        $order = $this->sell([['product_id' => $this->hammer->id, 'quantity' => 2]]);
+        $this->pay($order, 60);
+
+        $returnId = $this->giveBack($order, [[$this->line($order, $this->hammer), 1]])->assertStatus(201)->json('data.id');
+
+        $this->assertDatabaseHas('payments', ['order_id' => $order->id, 'method' => 'return_offset', 'amount' => 40, 'customer_return_id' => $returnId]);
+        $this->assertDatabaseHas('payments', ['order_id' => $older->id, 'method' => 'return_offset', 'amount' => 10, 'customer_return_id' => $returnId]);
+        $this->assertDatabaseHas('customer_returns', ['id' => $returnId, 'offset_amount' => 50, 'credit_amount' => 0]);
+        $this->assertEquals(20, $this->balance());
+    }
+
     public function test_the_return_is_worth_its_share_of_what_the_invoice_charged_after_discount(): void
     {
         $order = $this->sell(

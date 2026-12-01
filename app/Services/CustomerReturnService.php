@@ -263,7 +263,7 @@ class CustomerReturnService
 
         $allocation = $customer->is_walk_in
             ? $this->ledger->allocateToInvoice($order, $totalValue)
-            : $this->ledger->allocateOldestFirst($order->tenant_id, $customer->id, $totalValue);
+            : $this->ledger->allocateInvoiceFirst($order, $totalValue);
 
         $productIds = $requested->map(fn ($item) => $item['line']->product_id)->unique()->sort()->values()->all();
         $this->inventory->lockAllRowsOf($productIds);
