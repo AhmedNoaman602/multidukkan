@@ -34,7 +34,7 @@ A line is worth its share of **what the invoice charged** (`orders.total`, after
 
 ## Where the value goes
 
-1. **Debts first.** The value pays the customer's unpaid invoices, oldest first, the returned invoice included (`LedgerService::allocateOldestFirst`). For the shared **walk-in** account it pays only the returned invoice itself (`allocateToInvoice`): the account belongs to many people, so one person's return never pays another's invoice.
+1. **Debts first, its own invoice first.** The value pays what is still owed on the returned invoice, then the customer's other unpaid invoices, oldest first (`LedgerService::allocateInvoiceFirst`) — the same order as a payment made against a chosen invoice. For the shared **walk-in** account it pays only the returned invoice itself (`allocateToInvoice`): the account belongs to many people, so one person's return never pays another's invoice.
 2. **The rest** is either **cash** given back or **kept as store credit** — the whole leftover one way, chosen with `settlement`. A walk-in return is always cash.
 
 | Part | Rows written |

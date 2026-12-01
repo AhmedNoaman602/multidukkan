@@ -552,6 +552,26 @@ public function restoreCredit(array $data): LedgerEntry
         ];
     }
 
+    /**
+     * The invoice first, then the customer's other unpaid invoices oldest first: the same order as
+     * a payment made against a chosen invoice. The caller holds the customer and invoice locks.
+     */
+    public function allocateInvoiceFirst(Order $order, float $amount): array
+    {
+        $own = $this->allocateToInvoice($order, $amount);
+
+        if ($own['leftover'] <= 0) {
+            return $own;
+        }
+
+        $rest = $this->allocateOldestFirst($order->tenant_id, $order->customer_id, $own['leftover'], $order->id);
+
+        return [
+            'allocations' => array_merge($own['allocations'], $rest['allocations']),
+            'leftover'    => $rest['leftover'],
+        ];
+    }
+
     private function owedOn(Order $order): float
     {
         $alreadyPaid = round(
