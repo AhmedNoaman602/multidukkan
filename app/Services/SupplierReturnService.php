@@ -205,15 +205,7 @@ class SupplierReturnService
                 ])]);
             }
 
-            $purchaseValue = round($item['quantity'] * (float) $line->unit_price, 2);
-
-            if ($item['requested'] !== null && $item['requested'] > $purchaseValue) {
-                throw ValidationException::withMessages(['items' => __('messages.supplier_return_amount_above_price', [
-                    'max' => number_format($purchaseValue, 2, '.', ''),
-                ])]);
-            }
-
-            return $item + ['amount' => $item['requested'] ?? $purchaseValue];
+            return $item + ['amount' => $item['requested'] ?? round($item['quantity'] * (float) $line->unit_price, 2)];
         });
 
         $totalValue = round($lines->sum(fn ($item) => (int) round($item['amount'] * 100)) / 100, 2);

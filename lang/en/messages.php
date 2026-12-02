@@ -119,7 +119,6 @@ return [
     'supplier_return_offset_not_reversible' => 'This amount came from a return to the supplier and can\'t be reversed on its own',
     'supplier_return_line_not_on_order' => 'One of the items is not on this purchase order.',
     'supplier_return_quantity_exceeds' => 'Only :available of :product can still be returned from this purchase order.',
-    'supplier_return_amount_above_price' => 'The return amount can\'t be more than what was paid for these items (:max EGP).',
     'supplier_return_location_other_store' => 'Goods can only go back from a location in the same store they were received into.',
     'supplier_refund_exceeds_credit' => 'The supplier can only pay back the credit we hold with him (:available EGP).',
     'supplier_refund_already_reversed' => 'This refund has already been reversed.',

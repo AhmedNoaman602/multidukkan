@@ -153,15 +153,17 @@ class SupplierReturnTest extends TestCase
         $this->assertEquals(0, $this->balance());
     }
 
-    public function test_the_amount_can_be_lowered_but_not_raised_above_the_purchase_price(): void
+    public function test_the_amount_can_be_raised_above_or_lowered_below_the_purchase_price(): void
     {
         $po = $this->purchase(2);
 
-        $this->giveBack($po, 1, ['line' => ['amount' => 120]])->assertStatus(422);
-        $this->assertSame(0, SupplierReturn::count());
+        $returnId = $this->giveBack($po, 1, ['line' => ['amount' => 120]])->assertStatus(201)
+            ->assertJsonPath('data.total_value', '120.00')->json('data.id');
+        $this->assertDatabaseHas('supplier_return_items', ['supplier_return_id' => $returnId, 'line_amount' => 120]);
+        $this->assertEquals(80, $this->balance());
 
         $this->giveBack($po, 1, ['line' => ['amount' => 80]])->assertStatus(201)->assertJsonPath('data.total_value', '80.00');
-        $this->assertEquals(120, $this->balance());
+        $this->assertEquals(0, $this->balance());
     }
 
     // ── Stock and cost ──

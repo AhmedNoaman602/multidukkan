@@ -119,7 +119,6 @@ return [
     'supplier_return_offset_not_reversible' => 'المبلغ ده جاي من مرتجع للمورد ومينفعش يتعكس لوحده',
     'supplier_return_line_not_on_order' => 'أحد الأصناف مش موجود في أمر الشراء ده.',
     'supplier_return_quantity_exceeds' => 'المتاح للإرجاع من :product في أمر الشراء ده :available بس.',
-    'supplier_return_amount_above_price' => 'مبلغ المرتجع مينفعش يكون أكتر من اللي اتدفع في الأصناف دي (:max جنيه).',
     'supplier_return_location_other_store' => 'البضاعة ترجع بس من مكان في نفس الفرع اللي استلمها.',
     'supplier_refund_exceeds_credit' => 'المورد يقدر يرجع بس الرصيد اللي لينا عنده (:available جنيه).',
     'supplier_refund_already_reversed' => 'الاسترداد ده اتعكس قبل كده.',
