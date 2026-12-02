@@ -161,6 +161,20 @@ class LedgerService
             'Cash back for return '.$data['return_number']);
     }
 
+    /** The supplier paying back credit we held with him: a supplier debit, ref the refund row. */
+    public function supplierCreditRefund(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'debit', 'SUPPLIER_REFUND', 'supplier_refund', $data['supplier_refund_id'],
+            'Supplier paid back credit');
+    }
+
+    /** Undoes a supplier credit refund with the opposite entry; the original stays. */
+    public function reverseSupplierCreditRefund(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'credit', 'SUPPLIER_REFUND_REVERSAL', 'supplier_refund', $data['supplier_refund_id'],
+            mb_substr('Refund reversed: '.$data['reason'], 0, 255));
+    }
+
     private function supplierReturnEntry(array $data, string $direction, string $type, string $referenceType, int $referenceId, string $description): LedgerEntry
     {
         return LedgerEntry::create([

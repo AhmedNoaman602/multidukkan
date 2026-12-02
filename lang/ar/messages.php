@@ -121,6 +121,8 @@ return [
     'supplier_return_quantity_exceeds' => 'المتاح للإرجاع من :product في أمر الشراء ده :available بس.',
     'supplier_return_amount_above_price' => 'مبلغ المرتجع مينفعش يكون أكتر من اللي اتدفع في الأصناف دي (:max جنيه).',
     'supplier_return_location_other_store' => 'البضاعة ترجع بس من مكان في نفس الفرع اللي استلمها.',
+    'supplier_refund_exceeds_credit' => 'المورد يقدر يرجع بس الرصيد اللي لينا عنده (:available جنيه).',
+    'supplier_refund_already_reversed' => 'الاسترداد ده اتعكس قبل كده.',
     'purchase_order_has_returns' => 'أمر الشراء ده عليه مرتجع للمورد، فمينفعش يتلغي.',
     'purchase_order_products_tenant_mismatch' => 'منتج واحد أو أكثر لا ينتمي لهذه المنشأة',
     'purchase_order_supplier_tenant_mismatch' => 'المورد لا ينتمي لهذه المنشأة',

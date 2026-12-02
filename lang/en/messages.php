@@ -121,6 +121,8 @@ return [
     'supplier_return_quantity_exceeds' => 'Only :available of :product can still be returned from this purchase order.',
     'supplier_return_amount_above_price' => 'The return amount can\'t be more than what was paid for these items (:max EGP).',
     'supplier_return_location_other_store' => 'Goods can only go back from a location in the same store they were received into.',
+    'supplier_refund_exceeds_credit' => 'The supplier can only pay back the credit we hold with him (:available EGP).',
+    'supplier_refund_already_reversed' => 'This refund has already been reversed.',
     'purchase_order_has_returns' => 'This purchase order has items returned to the supplier, so it can\'t be cancelled.',
     'purchase_order_products_tenant_mismatch' => 'One or more products do not belong to this tenant',
     'purchase_order_supplier_tenant_mismatch' => 'Supplier does not belong to this tenant',
