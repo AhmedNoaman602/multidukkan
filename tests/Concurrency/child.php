@@ -19,6 +19,7 @@ use App\Services\OrderService;
 use App\Services\PaymentService;
 use App\Services\PurchaseOrderService;
 use App\Services\SupplierPaymentService;
+use App\Services\SupplierReturnService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -44,6 +45,7 @@ $run = fn (array $step) => match ($step['op']) {
     'supplier_payment' => app(SupplierPaymentService::class)->processSupplierPayment($step['data'], $user),
     'lock_customer'  => Customer::whereKey($step['data']['customer_id'])->lockForUpdate()->firstOrFail(),
     'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),
+    'supplier_return' => app(SupplierReturnService::class)->create(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $step['data'], $user),
 };
 
 DB::beginTransaction();

@@ -155,6 +155,10 @@ class SupplierPaymentService
                 throw new \InvalidArgumentException(__('messages.supplier_credit_payment_not_reversible'));
             }
 
+            if ($locked->method === 'return_offset') {
+                throw new \InvalidArgumentException(__('messages.supplier_return_offset_not_reversible'));
+            }
+
             if ($locked->purchase_order_id === null
                 && $this->ledger->supplierAvailableCredit($locked->tenant_id, $locked->supplier_id) < (float) $locked->amount) {
                 throw new \InvalidArgumentException(__('messages.supplier_credit_already_used'));
@@ -171,6 +175,41 @@ class SupplierPaymentService
 
             $locked->delete();
         });
+    }
+
+    /**
+     * Where an amount settling this purchase order would go, nothing written: the order's own
+     * remaining amount first, then the supplier's other unpaid orders oldest first. With $lock
+     * the caller is in a transaction holding the supplier and order locks.
+     *
+     * @return array{allocations: list<array{order: PurchaseOrder, amount: float}>, leftover: float}
+     */
+    public function allocatePurchaseOrderFirst(PurchaseOrder $order, float $amount, bool $lock): array
+    {
+        $remaining   = round($amount, 2);
+        $allocations = [];
+
+        $others = PurchaseOrder::where('tenant_id', $order->tenant_id)
+            ->where('supplier_id', $order->supplier_id)
+            ->whereKeyNot($order->id)
+            ->whereUnpaid()
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get();
+
+        foreach ([$order, ...$others] as $candidate) {
+            if ($remaining <= 0) break;
+
+            $owed = $this->owedOn($candidate);
+            if ($owed <= 0) continue;
+
+            $amountForOrder = min($remaining, $owed);
+            $allocations[]  = ['order' => $candidate, 'amount' => $amountForOrder];
+            $remaining      = round($remaining - $amountForOrder, 2);
+        }
+
+        return ['allocations' => $allocations, 'leftover' => $remaining];
     }
 
     private function owedOn(PurchaseOrder $order): float

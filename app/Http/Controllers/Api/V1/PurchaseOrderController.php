@@ -43,11 +43,15 @@ class PurchaseOrderController extends Controller
 
     $totalSpent = (clone $query)->sum('total');
 
-    $paidAmount = DB::table('supplier_payments')
+    $settled = DB::table('supplier_payments')
         ->whereIn('purchase_order_id', (clone $query)->select('id'))
-        ->sum('amount');
+        ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN 0 ELSE amount END), 0) as paid")
+        ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN amount ELSE 0 END), 0) as returned")
+        ->first();
 
-    $unpaidAmount = max(0, round($totalSpent - $paidAmount, 2));
+    $paidAmount     = (float) $settled->paid;
+    $returnedAmount = (float) $settled->returned;
+    $unpaidAmount   = max(0, round($totalSpent - $paidAmount - $returnedAmount, 2));
 
     $purchaseOrders = $query
         ->with('supplier', 'items.product', 'items.warehouse', 'supplierPayments')
@@ -67,6 +71,7 @@ class PurchaseOrderController extends Controller
             'total_spent'   => round($totalSpent, 2),
             'unpaid_amount' => $unpaidAmount,
             'paid_amount'   => round($paidAmount, 2),
+            'returned_amount' => round($returnedAmount, 2),
         ],
     ]);
 }

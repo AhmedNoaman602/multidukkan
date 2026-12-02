@@ -364,6 +364,30 @@ class ConcurrencyTest extends TestCase
     }
 
     /**
+     * A purchase of 5. Two "return 3 to the supplier" at once: the child returns 3 and holds its
+     * transaction while the same return arrives here. Only 2 are left, so the second must be
+     * refused: one return, stock down by 3 once.
+     */
+    public function test_two_simultaneous_supplier_returns_cannot_over_return_a_line(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $poId     = $this->purchaseOf($supplier, 5, 10);
+        $lineId   = DB::table('purchase_order_items')->where('purchase_order_id', $poId)->value('id');
+        $stock    = (int) Inventory::where('warehouse_id', $this->shelf->id)->where('product_id', $this->productA->id)->value('quantity');
+        $return   = ['purchase_order_id' => $poId, 'items' => [['purchase_order_item_id' => $lineId, 'quantity' => 3]]];
+
+        $child  = $this->startChild([['op' => 'supplier_return', 'data' => $return]], holdSeconds: 3);
+        $second = $this->actingAs($this->user)->postJson("/api/purchase-orders/{$poId}/returns", ['items' => $return['items']]);
+        $this->finish($child);
+
+        $returned = (int) DB::table('supplier_return_items')->where('purchase_order_item_id', $lineId)->sum('quantity');
+
+        $this->assertSame(3, $returned, "5 were bought and {$returned} were returned (second return answered {$second->status()}).");
+        $second->assertStatus(422);
+        $this->assertSame($stock - 3, (int) Inventory::where('warehouse_id', $this->shelf->id)->where('product_id', $this->productA->id)->value('quantity'));
+    }
+
+    /**
      * A cash payment of 60. The child refunds 30 and holds its transaction; meanwhile the
      * payment is edited down to 40. adjustPayment checks "already refunded?" before its
      * transaction, so it reads 0 and lets the edit through. (40, not lower: below 30 the

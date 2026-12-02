@@ -18,6 +18,7 @@ class PurchaseOrderResource extends JsonResource
     // purchase_orders.total is the authoritative charge amount, mirroring ADR-004 for orders.
     $total     = (float) $this->total;
     $totalPaid = $this->supplierPayments->sum('amount');
+    $returned  = $this->supplierPayments->where('method', 'return_offset')->sum('amount');
 
     return [
         'id'             => $this->id,
@@ -32,6 +33,8 @@ class PurchaseOrderResource extends JsonResource
         'status'         => $this->resolveStatus($totalPaid, $total),
         'items_count'    => $this->items->count(),
         'items'          => $this->items->map(fn($item) => [
+            'id'           => $item->id,
+            'product_id'   => $item->product_id,
             'product_name' => $item->product?->name ?? __('messages.deleted_product'),
             'warehouse_name' => $item->warehouse?->name,
             'quantity'     => $item->quantity,
@@ -43,6 +46,7 @@ class PurchaseOrderResource extends JsonResource
             'total'        => $item->unit_price * $item->quantity,
         ]),
         'amount_remaining' => max(0, round($total - $totalPaid , 2)),
+        'returned_amount'  => round((float) $returned, 2),
         'created_at' => $this->created_at?->toIso8601ZuluString('microsecond'),
     ];
 }

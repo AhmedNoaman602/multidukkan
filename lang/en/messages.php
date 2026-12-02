@@ -116,6 +116,12 @@ return [
     'payment_already_reversed' => 'This payment has already been reversed',
     'supplier_credit_payment_not_reversible' => 'This payment was made from your credit with the supplier. Cancel the purchase order to get the credit back',
     'supplier_credit_already_used' => 'This credit has already been used to pay a purchase order, so it can no longer be reversed',
+    'supplier_return_offset_not_reversible' => 'This amount came from a return to the supplier and can\'t be reversed on its own',
+    'supplier_return_line_not_on_order' => 'One of the items is not on this purchase order.',
+    'supplier_return_quantity_exceeds' => 'Only :available of :product can still be returned from this purchase order.',
+    'supplier_return_amount_above_price' => 'The return amount can\'t be more than what was paid for these items (:max EGP).',
+    'supplier_return_location_other_store' => 'Goods can only go back from a location in the same store they were received into.',
+    'purchase_order_has_returns' => 'This purchase order has items returned to the supplier, so it can\'t be cancelled.',
     'purchase_order_products_tenant_mismatch' => 'One or more products do not belong to this tenant',
     'purchase_order_supplier_tenant_mismatch' => 'Supplier does not belong to this tenant',
 
