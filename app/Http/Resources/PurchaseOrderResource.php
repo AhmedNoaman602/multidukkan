@@ -44,7 +44,7 @@ class PurchaseOrderResource extends JsonResource
             'base_quantity' => $item->baseQuantity(),
             'unit_price'   => $item->unit_price,
             'total'        => $item->unit_price * $item->quantity,
-            ...(array_key_exists('returned_quantity', $item->getAttributes())
+            ...($item->hasAttribute('returned_quantity')
                 ? ['returned_quantity' => (int) $item->returned_quantity]
                 : []),
         ]),
