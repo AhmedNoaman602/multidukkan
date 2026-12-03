@@ -287,6 +287,12 @@ class PurchaseOrderService
                 ]);
             }
 
+            if ($purchaseOrder->supplierReturns()->exists()) {
+                throw ValidationException::withMessages([
+                    'purchase_order' => __('messages.purchase_order_has_returns'),
+                ]);
+            }
+
             $this->ensureReceivedStockIsStillThere($purchaseOrder);
 
             $chargeAmount = (float) $purchaseOrder->total;

@@ -140,6 +140,58 @@ class LedgerService
         ]);
     }
 
+    /** A supplier return settling what we owe on a purchase order: ref its return_offset payment. */
+    public function applySupplierReturnOffset(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'credit', 'SUPPLIER_RETURN', 'supplier_payment', $data['payment_id'],
+            'Return '.$data['return_number'].' applied to purchase order '.$data['invoice_number']);
+    }
+
+    /** What a supplier return leaves after our debts: credit with the supplier. */
+    public function creditFromSupplierReturn(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'credit', 'SUPPLIER_RETURN', 'supplier_return', $data['supplier_return_id'],
+            'Return '.$data['return_number'].' kept as credit');
+    }
+
+    /** Cash the supplier hands back for a return's leftover. */
+    public function refundFromSupplierReturn(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'debit', 'SUPPLIER_REFUND', 'supplier_return', $data['supplier_return_id'],
+            'Cash back for return '.$data['return_number']);
+    }
+
+    /** The supplier paying back credit we held with him: a supplier debit, ref the refund row. */
+    public function supplierCreditRefund(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'debit', 'SUPPLIER_REFUND', 'supplier_refund', $data['supplier_refund_id'],
+            'Supplier paid back credit');
+    }
+
+    /** Undoes a supplier credit refund with the opposite entry; the original stays. */
+    public function reverseSupplierCreditRefund(array $data): LedgerEntry
+    {
+        return $this->supplierReturnEntry($data, 'credit', 'SUPPLIER_REFUND_REVERSAL', 'supplier_refund', $data['supplier_refund_id'],
+            mb_substr('Refund reversed: '.$data['reason'], 0, 255));
+    }
+
+    private function supplierReturnEntry(array $data, string $direction, string $type, string $referenceType, int $referenceId, string $description): LedgerEntry
+    {
+        return LedgerEntry::create([
+            'tenant_id'      => $data['tenant_id'],
+            'supplier_id'    => $data['supplier_id'],
+            'entity_type'    => 'supplier',
+            'entity_id'      => $data['supplier_id'],
+            'direction'      => $direction,
+            'type'           => $type,
+            'amount'         => $data['amount'],
+            'user_id'        => $data['user_id'] ?? null,
+            'reference_type' => $referenceType,
+            'reference_id'   => $referenceId,
+            'description'    => $description,
+        ]);
+    }
+
     /** Credit we hold with the supplier: a negative balance, never below zero. */
     public function supplierAvailableCredit(int $tenantId, int $supplierId): float
     {

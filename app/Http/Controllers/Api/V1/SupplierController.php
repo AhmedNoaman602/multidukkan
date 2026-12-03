@@ -17,6 +17,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use App\Services\LedgerService;
 use App\Http\Resources\SupplierProductResource;
+use App\Http\Resources\SupplierRefundResource;
+use App\Http\Resources\SupplierReturnResource;
 
 class SupplierController extends Controller
 {
@@ -194,6 +196,7 @@ class SupplierController extends Controller
         'supplier_id'     => $supplier->id,
         'supplier_name'   => $supplier->name,
         'balance'         => $ledger->getSupplierBalance($tenantId, $supplier->id),
+        'available_credit' => $ledger->supplierAvailableCredit($tenantId, $supplier->id),
         'history'         => $ledger->getHistory($tenantId, null, $supplier->id),
         'purchase_orders' => PurchaseOrderResource::collection($supplier->purchaseOrders()
         ->with(['items', 'items.product', 'supplierPayments'])
@@ -203,6 +206,10 @@ class SupplierController extends Controller
         'total_stock' => $totalStock,
         'products' => $productsResource,
         'payments' => $payments,
+        'returns'  => SupplierReturnResource::collection(
+            $supplier->supplierReturns()->with('purchaseOrder:id,invoice_number')->orderByDesc('id')->get()
+        ),
+        'refunds'  => SupplierRefundResource::collection($supplier->supplierRefunds()->orderByDesc('id')->get()),
     ]);
 }
 

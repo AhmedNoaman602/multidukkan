@@ -17,6 +17,8 @@ use App\Http\Controllers\Api\V1\UnitController;
 use App\Http\Controllers\Api\V1\PurchaseOrderController;
 use App\Http\Controllers\Api\V1\SupplierController;
 use App\Http\Controllers\Api\V1\SupplierPaymentController;
+use App\Http\Controllers\Api\V1\SupplierReturnController;
+use App\Http\Controllers\Api\V1\SupplierRefundController;
 use App\Http\Controllers\Api\V1\ExpenseController;
 use App\Http\Controllers\Api\V1\SupplierProductController;
 use App\Http\Controllers\Api\V1\AIController;
@@ -118,6 +120,12 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show']);
     Route::patch('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update']);
     Route::delete('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'destroy'])->withTrashed();
+    Route::post('/purchase-orders/{purchaseOrder}/returns', [SupplierReturnController::class, 'store']);
+    Route::post('/purchase-orders/{purchaseOrder}/returns/preview', [SupplierReturnController::class, 'preview']);
+    Route::get('/purchase-orders/{purchaseOrder}/returns/options', [SupplierReturnController::class, 'options']);
+    Route::get('/supplier-returns/{supplierReturn}', [SupplierReturnController::class, 'show']);
+    Route::post('/suppliers/{supplier}/refunds', [SupplierRefundController::class, 'store']);
+    Route::post('/supplier-refunds/{supplierRefund}/reverse', [SupplierRefundController::class, 'reverse']);
 
     Route::get('/expenses', [ExpenseController::class, 'index']);
     Route::post('/expenses', [ExpenseController::class, 'store']);

@@ -11,6 +11,8 @@
 use App\Models\Customer;
 use App\Models\Order;
 use App\Models\PurchaseOrder;
+use App\Models\Supplier;
+use App\Models\SupplierRefund;
 use App\Models\User;
 use App\Services\CustomerReturnService;
 use App\Services\InventoryService;
@@ -19,6 +21,7 @@ use App\Services\OrderService;
 use App\Services\PaymentService;
 use App\Services\PurchaseOrderService;
 use App\Services\SupplierPaymentService;
+use App\Services\SupplierReturnService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -44,6 +47,9 @@ $run = fn (array $step) => match ($step['op']) {
     'supplier_payment' => app(SupplierPaymentService::class)->processSupplierPayment($step['data'], $user),
     'lock_customer'  => Customer::whereKey($step['data']['customer_id'])->lockForUpdate()->firstOrFail(),
     'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),
+    'supplier_return' => app(SupplierReturnService::class)->create(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $step['data'], $user),
+    'supplier_refund' => app(SupplierPaymentService::class)->receiveRefund(Supplier::findOrFail($step['data']['supplier_id']), $step['data'], $user),
+    'supplier_refund_reverse' => app(SupplierPaymentService::class)->reverseRefund(SupplierRefund::findOrFail($step['data']['refund_id']), $step['data']['reason'], $user),
 };
 
 DB::beginTransaction();

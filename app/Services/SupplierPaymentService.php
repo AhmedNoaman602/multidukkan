@@ -3,6 +3,7 @@
 namespace App\Services;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
+use App\Models\SupplierRefund;
 use App\Models\User;
 use App\Models\PurchaseOrder;
 use Illuminate\Support\Facades\DB;
@@ -155,6 +156,10 @@ class SupplierPaymentService
                 throw new \InvalidArgumentException(__('messages.supplier_credit_payment_not_reversible'));
             }
 
+            if ($locked->method === 'return_offset') {
+                throw new \InvalidArgumentException(__('messages.supplier_return_offset_not_reversible'));
+            }
+
             if ($locked->purchase_order_id === null
                 && $this->ledger->supplierAvailableCredit($locked->tenant_id, $locked->supplier_id) < (float) $locked->amount) {
                 throw new \InvalidArgumentException(__('messages.supplier_credit_already_used'));
@@ -171,6 +176,118 @@ class SupplierPaymentService
 
             $locked->delete();
         });
+    }
+
+    /**
+     * Where an amount settling this purchase order would go, nothing written: the order's own
+     * remaining amount first, then the supplier's other unpaid orders oldest first. With $lock
+     * the caller is in a transaction holding the supplier and order locks.
+     *
+     * @return array{allocations: list<array{order: PurchaseOrder, amount: float}>, leftover: float}
+     */
+    public function allocatePurchaseOrderFirst(PurchaseOrder $order, float $amount, bool $lock): array
+    {
+        $remaining   = round($amount, 2);
+        $allocations = [];
+
+        $others = PurchaseOrder::where('tenant_id', $order->tenant_id)
+            ->where('supplier_id', $order->supplier_id)
+            ->whereKeyNot($order->id)
+            ->whereUnpaid()
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get();
+
+        foreach ([$order, ...$others] as $candidate) {
+            if ($remaining <= 0) break;
+
+            $owed = $this->owedOn($candidate);
+            if ($owed <= 0) continue;
+
+            $amountForOrder = min($remaining, $owed);
+            $allocations[]  = ['order' => $candidate, 'amount' => $amountForOrder];
+            $remaining      = round($remaining - $amountForOrder, 2);
+        }
+
+        return ['allocations' => $allocations, 'leftover' => $remaining];
+    }
+
+    /**
+     * The supplier hands back money we held as credit with him. Capped at that credit, read
+     * under the supplier lock so a concurrent purchase, payment or refund can't change it
+     * between the check and the write.
+     */
+    public function receiveRefund(Supplier $supplier, array $data, User $user): SupplierRefund
+    {
+        return DB::transaction(function () use ($supplier, $data, $user) {
+            $supplier  = Supplier::where('tenant_id', $user->tenant_id)->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+            $amount    = round((float) $data['amount'], 2);
+            $available = $this->ledger->supplierAvailableCredit($supplier->tenant_id, $supplier->id);
+
+            if ($amount <= 0 || $amount > $available) {
+                throw ValidationException::withMessages([
+                    'amount' => __('messages.supplier_refund_exceeds_credit', [
+                        'available' => number_format($available, 2, '.', ''),
+                    ]),
+                ]);
+            }
+
+            $refund = SupplierRefund::create([
+                'tenant_id'   => $supplier->tenant_id,
+                'supplier_id' => $supplier->id,
+                'amount'      => $amount,
+                'method'      => $data['method'],
+                'notes'       => $data['notes'] ?? null,
+                'created_by'  => $user->id,
+            ]);
+
+            $this->ledger->supplierCreditRefund([
+                'tenant_id'          => $supplier->tenant_id,
+                'supplier_id'        => $supplier->id,
+                'supplier_refund_id' => $refund->id,
+                'amount'             => $amount,
+                'user_id'            => $user->id,
+            ]);
+
+            return $refund;
+        }, attempts: 3);
+    }
+
+    /**
+     * Undo a refund entered by mistake: the opposite ledger entry, the original kept. It always
+     * gives the credit back, even if part of what was left has since paid a purchase order:
+     * that purchase stays paid and the balance shows the credit we really still hold.
+     */
+    public function reverseRefund(SupplierRefund $refund, string $reason, User $user): SupplierRefund
+    {
+        return DB::transaction(function () use ($refund, $reason, $user) {
+            Supplier::where('tenant_id', $refund->tenant_id)->whereKey($refund->supplier_id)->lockForUpdate()->firstOrFail();
+            $refund = SupplierRefund::whereKey($refund->id)->lockForUpdate()->firstOrFail();
+
+            if ($refund->isReversed()) {
+                throw ValidationException::withMessages([
+                    'refund' => __('messages.supplier_refund_already_reversed'),
+                ]);
+            }
+
+            $refund->update([
+                'reversed_at'     => now(),
+                'reversed_by'     => $user->id,
+                'reversal_reason' => $reason,
+            ]);
+
+            $this->ledger->reverseSupplierCreditRefund([
+                'tenant_id'          => $refund->tenant_id,
+                'supplier_id'        => $refund->supplier_id,
+                'supplier_refund_id' => $refund->id,
+                'amount'             => $refund->amount,
+                'reason'             => $reason,
+                'user_id'            => $user->id,
+            ]);
+
+            return $refund;
+        }, attempts: 3);
     }
 
     private function owedOn(PurchaseOrder $order): float

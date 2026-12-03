@@ -364,6 +364,79 @@ class ConcurrencyTest extends TestCase
     }
 
     /**
+     * A purchase of 5. Two "return 3 to the supplier" at once: the child returns 3 and holds its
+     * transaction while the same return arrives here. Only 2 are left, so the second must be
+     * refused: one return, stock down by 3 once.
+     */
+    public function test_two_simultaneous_supplier_returns_cannot_over_return_a_line(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $poId     = $this->purchaseOf($supplier, 5, 10);
+        $lineId   = DB::table('purchase_order_items')->where('purchase_order_id', $poId)->value('id');
+        $stock    = (int) Inventory::where('warehouse_id', $this->shelf->id)->where('product_id', $this->productA->id)->value('quantity');
+        $return   = ['purchase_order_id' => $poId, 'items' => [['purchase_order_item_id' => $lineId, 'quantity' => 3]]];
+
+        $child  = $this->startChild([['op' => 'supplier_return', 'data' => $return]], holdSeconds: 3);
+        $second = $this->actingAs($this->user)->postJson("/api/purchase-orders/{$poId}/returns", ['items' => $return['items']]);
+        $this->finish($child);
+
+        $returned = (int) DB::table('supplier_return_items')->where('purchase_order_item_id', $lineId)->sum('quantity');
+
+        $this->assertSame(3, $returned, "5 were bought and {$returned} were returned (second return answered {$second->status()}).");
+        $second->assertStatus(422);
+        $this->assertSame($stock - 3, (int) Inventory::where('warehouse_id', $this->shelf->id)->where('product_id', $this->productA->id)->value('quantity'));
+    }
+
+    /**
+     * 300 of credit with a supplier. Two "the supplier paid back 300" at once: the child
+     * records it and holds its transaction. Correct result: one refund, the second refused,
+     * the balance 0, never +300.
+     */
+    public function test_two_simultaneous_supplier_refunds_cannot_exceed_the_credit(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->actingAs($this->user)->postJson('/api/supplier-payments', [
+            'supplier_id' => $supplier->id, 'amount' => 300, 'method' => 'cash',
+        ])->assertStatus(201);
+        $refund = ['supplier_id' => $supplier->id, 'amount' => 300, 'method' => 'cash'];
+
+        $child  = $this->startChild([['op' => 'supplier_refund', 'data' => $refund]], holdSeconds: 3);
+        $second = $this->actingAs($this->user)->postJson("/api/suppliers/{$supplier->id}/refunds", $refund);
+        $this->finish($child);
+
+        $refunds = DB::table('supplier_refunds')->where('supplier_id', $supplier->id)->count();
+
+        $this->assertSame(1, $refunds, "300 of credit was paid back {$refunds} times (second refund answered {$second->status()}).");
+        $second->assertStatus(422);
+        $this->assertEquals(0, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
+    }
+
+    /**
+     * A refund of 200. Two "reverse this refund" at once: the child reverses and holds its
+     * transaction. Correct result: one reversal entry, the second refused, credit back once.
+     */
+    public function test_two_simultaneous_reversals_of_one_supplier_refund_reverse_it_once(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->actingAs($this->user)->postJson('/api/supplier-payments', [
+            'supplier_id' => $supplier->id, 'amount' => 300, 'method' => 'cash',
+        ])->assertStatus(201);
+        $refundId = $this->actingAs($this->user)->postJson("/api/suppliers/{$supplier->id}/refunds", [
+            'amount' => 200, 'method' => 'cash',
+        ])->assertStatus(201)->json('data.id');
+
+        $child  = $this->startChild([['op' => 'supplier_refund_reverse', 'data' => ['refund_id' => $refundId, 'reason' => 'typo']]], holdSeconds: 3);
+        $second = $this->actingAs($this->user)->postJson("/api/supplier-refunds/{$refundId}/reverse", ['reason' => 'typo']);
+        $this->finish($child);
+
+        $reversals = DB::table('ledger_entries')->where('type', 'SUPPLIER_REFUND_REVERSAL')->where('reference_id', $refundId)->count();
+
+        $this->assertSame(1, $reversals, "The refund was reversed {$reversals} times (second reversal answered {$second->status()}).");
+        $second->assertStatus(422);
+        $this->assertEquals(-300, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
+    }
+
+    /**
      * A cash payment of 60. The child refunds 30 and holds its transaction; meanwhile the
      * payment is edited down to 40. adjustPayment checks "already refunded?" before its
      * transaction, so it reads 0 and lets the edit through. (40, not lower: below 30 the

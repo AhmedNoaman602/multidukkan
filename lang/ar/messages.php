@@ -116,6 +116,13 @@ return [
     'payment_already_reversed' => 'تم عكس هذه الدفعة مسبقًا',
     'supplier_credit_payment_not_reversible' => 'هذه الدفعة مسددة من رصيدك لدى المورد. ألغِ طلب الشراء لاسترداد الرصيد',
     'supplier_credit_already_used' => 'تم استخدام هذا الرصيد في سداد طلب شراء، لذا لا يمكن عكسه',
+    'supplier_return_offset_not_reversible' => 'المبلغ ده جاي من مرتجع للمورد ومينفعش يتعكس لوحده',
+    'supplier_return_line_not_on_order' => 'أحد الأصناف مش موجود في أمر الشراء ده.',
+    'supplier_return_quantity_exceeds' => 'المتاح للإرجاع من :product في أمر الشراء ده :available بس.',
+    'supplier_return_location_other_store' => 'البضاعة ترجع بس من مكان في نفس الفرع اللي استلمها.',
+    'supplier_refund_exceeds_credit' => 'المورد يقدر يرجع بس الرصيد اللي لينا عنده (:available جنيه).',
+    'supplier_refund_already_reversed' => 'الاسترداد ده اتعكس قبل كده.',
+    'purchase_order_has_returns' => 'أمر الشراء ده عليه مرتجع للمورد، فمينفعش يتلغي.',
     'purchase_order_products_tenant_mismatch' => 'منتج واحد أو أكثر لا ينتمي لهذه المنشأة',
     'purchase_order_supplier_tenant_mismatch' => 'المورد لا ينتمي لهذه المنشأة',
 

@@ -34,6 +34,10 @@ class PurchaseOrder extends Model
     {
         return $this->hasMany(SupplierPayment::class);
     }
+    public function supplierReturns()
+    {
+        return $this->hasMany(SupplierReturn::class);
+    }
 
     public function scopeWhereUnpaid($query)
     {

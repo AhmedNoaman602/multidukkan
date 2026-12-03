@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\PurchaseOrder;
+use App\Models\SupplierReturn;
 use App\Http\Requests\StorePurchaseOrderRequest;
 use App\Http\Requests\UpdatePurchaseOrderRequest;
 use App\Http\Resources\PurchaseOrderResource;
@@ -43,11 +44,15 @@ class PurchaseOrderController extends Controller
 
     $totalSpent = (clone $query)->sum('total');
 
-    $paidAmount = DB::table('supplier_payments')
+    $settled = DB::table('supplier_payments')
         ->whereIn('purchase_order_id', (clone $query)->select('id'))
-        ->sum('amount');
+        ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN 0 ELSE amount END), 0) as paid")
+        ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN amount ELSE 0 END), 0) as returned")
+        ->first();
 
-    $unpaidAmount = max(0, round($totalSpent - $paidAmount, 2));
+    $paidAmount     = (float) $settled->paid;
+    $returnedAmount = (float) $settled->returned;
+    $unpaidAmount   = max(0, round($totalSpent - $paidAmount - $returnedAmount, 2));
 
     $purchaseOrders = $query
         ->with('supplier', 'items.product', 'items.warehouse', 'supplierPayments')
@@ -67,6 +72,7 @@ class PurchaseOrderController extends Controller
             'total_spent'   => round($totalSpent, 2),
             'unpaid_amount' => $unpaidAmount,
             'paid_amount'   => round($paidAmount, 2),
+            'returned_amount' => round($returnedAmount, 2),
         ],
     ]);
 }
@@ -94,7 +100,13 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => __('messages.unauthorized')], 403);
         }
 
-        return new PurchaseOrderResource($purchaseOrder->load('supplier', 'items.product', 'items.warehouse', 'supplierPayments'));
+        return new PurchaseOrderResource($purchaseOrder->load([
+            'items' => fn ($query) => $query->withSum(['returnItems as returned_quantity' => fn ($returned) => $returned
+                ->whereHas('supplierReturn', fn ($return) => $return->where('status', SupplierReturn::STATUS_POSTED)),
+            ], 'quantity'),
+            'supplier', 'items.product', 'items.warehouse', 'supplierPayments',
+            'supplierReturns' => fn ($query) => $query->orderBy('id'),
+        ]));
     }
 
     public function update(UpdatePurchaseOrderRequest $request, PurchaseOrder $purchaseOrder)
