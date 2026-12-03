@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\PurchaseOrder;
+use App\Models\SupplierReturn;
 use App\Http\Requests\StorePurchaseOrderRequest;
 use App\Http\Requests\UpdatePurchaseOrderRequest;
 use App\Http\Resources\PurchaseOrderResource;
@@ -100,6 +101,9 @@ class PurchaseOrderController extends Controller
         }
 
         return new PurchaseOrderResource($purchaseOrder->load([
+            'items' => fn ($query) => $query->withSum(['returnItems as returned_quantity' => fn ($returned) => $returned
+                ->whereHas('supplierReturn', fn ($return) => $return->where('status', SupplierReturn::STATUS_POSTED)),
+            ], 'quantity'),
             'supplier', 'items.product', 'items.warehouse', 'supplierPayments',
             'supplierReturns' => fn ($query) => $query->orderBy('id'),
         ]));

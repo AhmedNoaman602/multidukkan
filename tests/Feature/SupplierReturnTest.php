@@ -343,7 +343,8 @@ class SupplierReturnTest extends TestCase
             ->assertJsonCount(1, 'data.returns')
             ->assertJsonPath('data.returns.0.id', $returnId)
             ->assertJsonPath('data.returns.0.total_value', '100.00')
-            ->assertJsonPath('data.returns.0.offset_amount', '100.00');
+            ->assertJsonPath('data.returns.0.offset_amount', '100.00')
+            ->assertJsonPath('data.items.0.returned_quantity', 1);
     }
 
     public function test_the_supplier_summary_shows_returns_refunds_and_available_credit(): void

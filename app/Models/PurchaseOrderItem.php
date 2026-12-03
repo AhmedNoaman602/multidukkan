@@ -41,6 +41,10 @@ class PurchaseOrderItem extends Model
    {
     return $this->belongsTo(Warehouse::class);
    }
+   public function returnItems()
+   {
+    return $this->hasMany(SupplierReturnItem::class);
+   }
    
 
 }

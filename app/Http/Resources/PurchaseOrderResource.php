@@ -44,6 +44,9 @@ class PurchaseOrderResource extends JsonResource
             'base_quantity' => $item->baseQuantity(),
             'unit_price'   => $item->unit_price,
             'total'        => $item->unit_price * $item->quantity,
+            ...(array_key_exists('returned_quantity', $item->getAttributes())
+                ? ['returned_quantity' => (int) $item->returned_quantity]
+                : []),
         ]),
         'amount_remaining' => max(0, round($total - $totalPaid , 2)),
         'returned_amount'  => round((float) $returned, 2),
