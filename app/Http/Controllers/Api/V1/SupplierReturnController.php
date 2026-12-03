@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreSupplierReturnRequest;
+use App\Http\Resources\SupplierReturnPreviewResource;
 use App\Http\Resources\SupplierReturnResource;
 use App\Models\PurchaseOrder;
 use App\Models\SupplierReturn;
@@ -28,7 +29,7 @@ class SupplierReturnController extends Controller
     {
         $this->authorize('create', PurchaseOrder::class);
 
-        return response()->json($this->supplierReturns->preview($purchaseOrder, $request->validated()));
+        return new SupplierReturnPreviewResource($this->supplierReturns->preview($purchaseOrder, $request->validated()));
     }
 
     public function options(PurchaseOrder $purchaseOrder)

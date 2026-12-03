@@ -395,9 +395,9 @@ class SupplierReturnTest extends TestCase
         $this->actingAs($this->admin)->postJson("/api/purchase-orders/{$po->id}/returns/preview", [
             'items' => [['purchase_order_item_id' => $this->line($po)->id, 'quantity' => 1]],
         ])->assertOk()
-            ->assertJsonPath('total_value', 100)
-            ->assertJsonPath('offset_amount', 50)
-            ->assertJsonPath('leftover', 50);
+            ->assertJsonPath('data.total_value', 100)
+            ->assertJsonPath('data.offset_amount', 50)
+            ->assertJsonPath('data.leftover', 50);
 
         $this->assertSame(0, SupplierReturn::count());
         $this->assertEquals(50, $this->balance());
