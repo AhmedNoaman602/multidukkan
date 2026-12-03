@@ -45,10 +45,10 @@ class SupplierReturnTest extends TestCase
         ]);
     }
 
-    private function purchase(int $quantity, float $unitPrice = 100): PurchaseOrder
+    private function purchase(int $quantity, float $unitPrice = 100, ?Supplier $supplier = null): PurchaseOrder
     {
         $id = $this->actingAs($this->admin)->postJson('/api/purchase-orders', [
-            'supplier_id' => $this->supplier->id,
+            'supplier_id' => ($supplier ?? $this->supplier)->id,
             'items'       => [['product_id' => $this->hammer->id, 'quantity' => $quantity, 'warehouse_id' => $this->shelf->id, 'unit_price' => $unitPrice]],
         ])->assertStatus(201)->json('data.id');
 
@@ -401,5 +401,80 @@ class SupplierReturnTest extends TestCase
 
         $this->assertSame(0, SupplierReturn::count());
         $this->assertEquals(50, $this->balance());
+    }
+
+    // ── Returns list and one return ──
+
+    public function test_the_returns_list_shows_the_newest_first_with_totals(): void
+    {
+        $first  = $this->purchase(2);
+        $second = $this->purchase(3, 50);
+        $this->giveBack($first, 1)->assertStatus(201);
+        $newest = $this->giveBack($second, 2)->assertStatus(201)->json('data.id');
+
+        $this->actingAs($this->admin)->getJson('/api/supplier-returns')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.id', $newest)
+            ->assertJsonPath('data.0.supplier.name', $this->supplier->name)
+            ->assertJsonPath('data.0.invoice_number', $second->invoice_number)
+            ->assertJsonPath('data.0.items.0.product_name', $this->hammer->name)
+            ->assertJsonPath('data.0.items.0.unit_name', $this->line($second)->unit_name)
+            ->assertJsonPath('meta.total', 2)
+            ->assertJsonPath('totals.count', 2)
+            ->assertJsonPath('totals.total_value', '200.00')
+            ->assertJsonPath('years', [(int) now()->year]);
+    }
+
+    public function test_the_returns_list_filters_by_supplier_search_and_date(): void
+    {
+        $other = Supplier::factory()->create(['tenant_id' => $this->tenant->id, 'name' => 'Nile Tools']);
+        $ours  = $this->giveBack($this->purchase(2), 1)->assertStatus(201)->json();
+        $this->giveBack($this->purchase(2, 100, $other), 1)->assertStatus(201);
+
+        $list = fn (array $query) => $this->actingAs($this->admin)->getJson('/api/supplier-returns?'.http_build_query($query))->assertOk();
+
+        $list(['supplier_id' => $this->supplier->id])->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ours['data']['id']);
+        $list(['search' => 'Nile'])->assertJsonCount(1, 'data')->assertJsonPath('data.0.supplier.name', 'Nile Tools');
+        $list(['search' => $ours['data']['return_number']])->assertJsonCount(1, 'data')->assertJsonPath('totals.total_value', '100.00');
+        $list(['date_from' => now()->addDay()->toDateString()])->assertJsonCount(0, 'data')->assertJsonPath('totals.count', 0);
+    }
+
+    public function test_another_tenant_cannot_list_or_open_our_returns(): void
+    {
+        $returnId = $this->giveBack($this->purchase(2), 1)->assertStatus(201)->json('data.id');
+        $stranger = User::factory()->create(['tenant_id' => Tenant::factory()->create()->id, 'store_id' => null, 'role' => 'tenant_admin']);
+
+        $this->actingAs($stranger)->getJson('/api/supplier-returns')->assertOk()->assertJsonCount(0, 'data')->assertJsonPath('totals.count', 0);
+        $this->actingAs($stranger)->getJson("/api/supplier-returns/{$returnId}")->assertNotFound();
+        $this->assertDatabaseCount('supplier_returns', 1);
+    }
+
+    public function test_only_the_owner_can_list_or_open_supplier_returns(): void
+    {
+        $returnId = $this->giveBack($this->purchase(2), 1)->assertStatus(201)->json('data.id');
+        $manager  = User::factory()->create(['tenant_id' => $this->tenant->id, 'store_id' => $this->store->id, 'role' => 'store_manager']);
+
+        $this->actingAs($manager)->getJson('/api/supplier-returns')->assertStatus(403);
+        $this->actingAs($manager)->getJson("/api/supplier-returns/{$returnId}")->assertStatus(403);
+    }
+
+    public function test_one_return_shows_where_its_value_went_and_where_the_goods_left_from(): void
+    {
+        $older = $this->purchase(1);
+        $own   = $this->purchase(2);
+        PurchaseOrder::whereKey($older->id)->update(['created_at' => now()->subDay()]);
+        $this->pay($own, 200);
+        $returnId = $this->giveBack($own, 1)->assertStatus(201)->json('data.id');
+
+        $this->actingAs($this->admin)->getJson("/api/supplier-returns/{$returnId}")
+            ->assertOk()
+            ->assertJsonPath('data.supplier.name', $this->supplier->name)
+            ->assertJsonPath('data.creator.name', $this->admin->name)
+            ->assertJsonCount(1, 'data.offsets')
+            ->assertJsonPath('data.offsets.0.invoice_number', $older->invoice_number)
+            ->assertJsonPath('data.offsets.0.amount', '100.00')
+            ->assertJsonPath('data.items.0.warehouse_name', $this->shelf->name)
+            ->assertJsonPath('data.items.0.quantity', 1);
     }
 }
