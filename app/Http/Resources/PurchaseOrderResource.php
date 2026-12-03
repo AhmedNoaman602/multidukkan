@@ -47,6 +47,7 @@ class PurchaseOrderResource extends JsonResource
         ]),
         'amount_remaining' => max(0, round($total - $totalPaid , 2)),
         'returned_amount'  => round((float) $returned, 2),
+        'returns'          => $this->whenLoaded('supplierReturns', fn () => SupplierReturnResource::collection($this->supplierReturns)),
         'created_at' => $this->created_at?->toIso8601ZuluString('microsecond'),
     ];
 }

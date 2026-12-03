@@ -99,7 +99,10 @@ class PurchaseOrderController extends Controller
             return response()->json(['message' => __('messages.unauthorized')], 403);
         }
 
-        return new PurchaseOrderResource($purchaseOrder->load('supplier', 'items.product', 'items.warehouse', 'supplierPayments'));
+        return new PurchaseOrderResource($purchaseOrder->load([
+            'supplier', 'items.product', 'items.warehouse', 'supplierPayments',
+            'supplierReturns' => fn ($query) => $query->orderBy('id'),
+        ]));
     }
 
     public function update(UpdatePurchaseOrderRequest $request, PurchaseOrder $purchaseOrder)

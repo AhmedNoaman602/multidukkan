@@ -74,6 +74,37 @@ class SupplierReturnService
         ];
     }
 
+    /** What the return dialog needs per line: how much can still go back, and from which locations. */
+    public function options(PurchaseOrder $purchaseOrder): array
+    {
+        $lines      = $purchaseOrder->items()->with('product:id,name,unit', 'warehouse:id,store_id')->orderBy('id')->get();
+        $returned   = $this->returnedQuantities($lines->pluck('id'));
+        $locations  = Warehouse::whereIn('store_id', $lines->pluck('warehouse.store_id')->filter()->unique())
+            ->orderBy('id')->get(['id', 'store_id', 'name', 'type']);
+        $stock      = Inventory::whereIn('product_id', $lines->pluck('product_id')->unique())
+            ->whereIn('warehouse_id', $locations->pluck('id'))->get()
+            ->mapWithKeys(fn ($row) => [$row->product_id.'-'.$row->warehouse_id => (int) $row->quantity]);
+
+        return $lines->map(fn ($line) => [
+            'purchase_order_item_id' => $line->id,
+            'product_id'             => $line->product_id,
+            'product_name'           => $line->product?->name ?? __('messages.deleted_product'),
+            'unit_label'             => $line->unit_name,
+            'base_unit'              => $line->product?->unit,
+            'conversion_factor'      => $line->conversion_factor,
+            'unit_price'             => $line->unit_price,
+            'bought'                 => $line->quantity,
+            'returnable'             => $line->quantity - (int) ($returned[$line->id] ?? 0),
+            'default_warehouse_id'   => $line->warehouse_id,
+            'locations'              => $locations->where('store_id', $line->warehouse?->store_id)->map(fn ($location) => [
+                'warehouse_id'  => $location->id,
+                'name'          => $location->name,
+                'type'          => $location->type,
+                'base_quantity' => $stock[$line->product_id.'-'.$location->id] ?? 0,
+            ])->values()->all(),
+        ])->values()->all();
+    }
+
     private function createAttempt(int $purchaseOrderId, int $supplierId, array $data, User $user): SupplierReturn
     {
         return DB::transaction(function () use ($purchaseOrderId, $supplierId, $data, $user) {
@@ -186,11 +217,7 @@ class SupplierReturnService
 
         $requested = $this->resolveLocations($requested);
 
-        $returnedBefore = SupplierReturnItem::whereIn('purchase_order_item_id', $poLines->keys())
-            ->whereHas('supplierReturn', fn ($query) => $query->where('status', SupplierReturn::STATUS_POSTED))
-            ->groupBy('purchase_order_item_id')
-            ->selectRaw('purchase_order_item_id, SUM(quantity) as returned')
-            ->pluck('returned', 'purchase_order_item_id');
+        $returnedBefore = $this->returnedQuantities($poLines->keys());
 
         $requestedByLine = $requested->groupBy(fn ($item) => $item['line']->id)->map(fn ($items) => $items->sum('quantity'));
 
@@ -240,6 +267,21 @@ class SupplierReturnService
 
             return array_merge($item, ['warehouse_id' => $source->id, 'warehouse' => $source]);
         });
+    }
+
+    /**
+     * Quantity already given back per purchase order line (posted returns only), keyed by line id.
+     *
+     * @param  Collection<int, int>  $lineIds
+     * @return Collection<int, int>
+     */
+    private function returnedQuantities(Collection $lineIds): Collection
+    {
+        return SupplierReturnItem::whereIn('purchase_order_item_id', $lineIds)
+            ->whereHas('supplierReturn', fn ($query) => $query->where('status', SupplierReturn::STATUS_POSTED))
+            ->groupBy('purchase_order_item_id')
+            ->selectRaw('purchase_order_item_id, SUM(quantity) as returned')
+            ->pluck('returned', 'purchase_order_item_id');
     }
 
     private function ensureStock(Collection $lines, bool $lock): void

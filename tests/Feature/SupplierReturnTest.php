@@ -299,6 +299,73 @@ class SupplierReturnTest extends TestCase
         $this->assertSame(0, SupplierReturn::count());
     }
 
+    // ── What the screens read ──
+
+    public function test_the_options_show_what_can_still_go_back_and_from_where(): void
+    {
+        $storage    = Warehouse::factory()->create(['tenant_id' => $this->tenant->id, 'store_id' => $this->store->id]);
+        $otherStore = Store::factory()->create(['tenant_id' => $this->tenant->id]);
+        $elsewhere  = Warehouse::factory()->shelf()->create(['tenant_id' => $this->tenant->id, 'store_id' => $otherStore->id]);
+        Inventory::factory()->create(['tenant_id' => $this->tenant->id, 'warehouse_id' => $storage->id, 'product_id' => $this->hammer->id, 'quantity' => 4]);
+        Inventory::factory()->create(['tenant_id' => $this->tenant->id, 'warehouse_id' => $elsewhere->id, 'product_id' => $this->hammer->id, 'quantity' => 7]);
+
+        $po = $this->purchase(3);
+        $this->giveBack($po, 1)->assertStatus(201);
+
+        $line = $this->actingAs($this->admin)->getJson("/api/purchase-orders/{$po->id}/returns/options")
+            ->assertOk()->json('data.0');
+
+        $this->assertSame($this->line($po)->id, $line['purchase_order_item_id']);
+        $this->assertSame(3, $line['bought']);
+        $this->assertSame(2, $line['returnable']);
+        $this->assertSame($this->shelf->id, $line['default_warehouse_id']);
+        $this->assertSame(
+            [[$this->shelf->id, 12], [$storage->id, 4]],
+            array_map(fn ($location) => [$location['warehouse_id'], $location['base_quantity']], $line['locations'])
+        );
+    }
+
+    public function test_only_the_owner_can_read_the_return_options(): void
+    {
+        $po      = $this->purchase(2);
+        $manager = User::factory()->create(['tenant_id' => $this->tenant->id, 'store_id' => $this->store->id, 'role' => 'store_manager']);
+
+        $this->actingAs($manager)->getJson("/api/purchase-orders/{$po->id}/returns/options")->assertStatus(403);
+    }
+
+    public function test_the_purchase_order_lists_its_returns(): void
+    {
+        $po       = $this->purchase(2);
+        $returnId = $this->giveBack($po, 1)->assertStatus(201)->json('data.id');
+
+        $this->actingAs($this->admin)->getJson("/api/purchase-orders/{$po->id}")
+            ->assertOk()
+            ->assertJsonCount(1, 'data.returns')
+            ->assertJsonPath('data.returns.0.id', $returnId)
+            ->assertJsonPath('data.returns.0.total_value', '100.00')
+            ->assertJsonPath('data.returns.0.offset_amount', '100.00');
+    }
+
+    public function test_the_supplier_summary_shows_returns_refunds_and_available_credit(): void
+    {
+        $po = $this->purchase(1);
+        $this->pay($po, 100);
+        $returnId = $this->giveBack($po, 1)->assertStatus(201)->json('data.id');
+
+        $refundId = $this->actingAs($this->admin)->postJson("/api/suppliers/{$this->supplier->id}/refunds", [
+            'amount' => 40, 'method' => 'cash',
+        ])->assertStatus(201)->json('data.id');
+
+        $this->actingAs($this->admin)->getJson("/api/suppliers/{$this->supplier->id}/summary")
+            ->assertOk()
+            ->assertJsonPath('available_credit', 60)
+            ->assertJsonPath('returns.0.id', $returnId)
+            ->assertJsonPath('returns.0.invoice_number', $po->invoice_number)
+            ->assertJsonPath('returns.0.credit_amount', '100.00')
+            ->assertJsonPath('refunds.0.id', $refundId)
+            ->assertJsonPath('refunds.0.reversed_at', null);
+    }
+
     // ── Lists that must not count a return as cash ──
 
     public function test_payment_lists_keep_returns_apart_from_cash(): void

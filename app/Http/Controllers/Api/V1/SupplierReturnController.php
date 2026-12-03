@@ -31,6 +31,13 @@ class SupplierReturnController extends Controller
         return response()->json($this->supplierReturns->preview($purchaseOrder, $request->validated()));
     }
 
+    public function options(PurchaseOrder $purchaseOrder)
+    {
+        $this->authorize('create', PurchaseOrder::class);
+
+        return response()->json(['data' => $this->supplierReturns->options($purchaseOrder)]);
+    }
+
     public function show(SupplierReturn $supplierReturn)
     {
         $this->authorize('viewAny', PurchaseOrder::class);

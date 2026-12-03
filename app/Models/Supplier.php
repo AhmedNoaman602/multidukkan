@@ -33,6 +33,14 @@ class Supplier extends Model
     {
         return $this->hasMany(SupplierPayment::class);
     }
+    public function supplierReturns()
+    {
+        return $this->hasMany(SupplierReturn::class);
+    }
+    public function supplierRefunds()
+    {
+        return $this->hasMany(SupplierRefund::class);
+    }
     public function ledgerEntries()
     {
         return $this->hasMany(LedgerEntry::class , 'entity_id')
