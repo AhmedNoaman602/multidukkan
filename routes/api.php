@@ -123,6 +123,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/purchase-orders/{purchaseOrder}/returns', [SupplierReturnController::class, 'store']);
     Route::post('/purchase-orders/{purchaseOrder}/returns/preview', [SupplierReturnController::class, 'preview']);
     Route::get('/purchase-orders/{purchaseOrder}/returns/options', [SupplierReturnController::class, 'options']);
+    Route::get('/supplier-returns', [SupplierReturnController::class, 'index']);
     Route::get('/supplier-returns/{supplierReturn}', [SupplierReturnController::class, 'show']);
     Route::post('/suppliers/{supplier}/refunds', [SupplierRefundController::class, 'store']);
     Route::post('/supplier-refunds/{supplierRefund}/reverse', [SupplierRefundController::class, 'reverse']);
