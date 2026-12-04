@@ -170,6 +170,48 @@ class PurchaseOrderIndexTest extends TestCase
         $this->assertSame('Delta Fabrics', $data[0]['supplier_name']);
     }
 
+    public function test_index_filters_by_product(): void
+    {
+        $withProduct = $this->purchaseOrder();
+
+        $otherProduct = Product::factory()->create(['tenant_id' => $this->tenant->id]);
+        $withoutProduct = PurchaseOrder::factory()->create([
+            'tenant_id'   => $this->tenant->id,
+            'supplier_id' => $this->supplier->id,
+            'total'       => 100,
+        ]);
+        PurchaseOrderItem::factory()->create([
+            'purchase_order_id' => $withoutProduct->id,
+            'product_id'        => $otherProduct->id,
+            'warehouse_id'      => $this->warehouse->id,
+            'quantity'          => 1,
+            'unit_price'        => 100,
+            'total'             => 100,
+        ]);
+
+        $response = $this->actingAs($this->admin)
+            ->getJson("/api/purchase-orders?product_id={$this->product->id}")
+            ->assertStatus(200);
+
+        $this->assertSame([$withProduct->id], array_column($response->json('data'), 'id'));
+        $this->assertSame(300.0, (float) $response->json('stats.total_spent'));
+    }
+
+    public function test_index_rejects_another_tenants_product(): void
+    {
+        $this->purchaseOrder();
+
+        $otherTenant  = Tenant::factory()->create();
+        $otherProduct = Product::factory()->create(['tenant_id' => $otherTenant->id]);
+
+        $this->actingAs($this->admin)
+            ->getJson("/api/purchase-orders?product_id={$otherProduct->id}")
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('product_id');
+
+        $this->assertSame(1, PurchaseOrder::where('tenant_id', $this->tenant->id)->count());
+    }
+
     public function test_index_excludes_other_tenants_purchase_orders(): void
     {
         $this->purchaseOrder();
