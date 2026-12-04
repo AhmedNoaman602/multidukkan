@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\PurchaseOrder;
 use App\Models\SupplierReturn;
+use App\Http\Requests\ListPurchaseOrdersRequest;
 use App\Http\Requests\StorePurchaseOrderRequest;
 use App\Http\Requests\UpdatePurchaseOrderRequest;
 use App\Http\Resources\PurchaseOrderResource;
@@ -19,7 +20,7 @@ class PurchaseOrderController extends Controller
         protected PurchaseOrderService $purchaseOrderService
     ) {}
 
-    public function index(Request $request)
+    public function index(ListPurchaseOrdersRequest $request)
 {
     $this->authorize('viewAny', PurchaseOrder::class);
 
@@ -40,6 +41,8 @@ class PurchaseOrderController extends Controller
                       $q->where('name', 'like', "%$request->search%"));
             });
         })
+        ->when($request->validated('product_id'), fn ($q, $productId) =>
+            $q->whereHas('items', fn ($items) => $items->where('product_id', $productId)))
         ->tap(fn($q) => LocalDateRange::apply($q, $request, 'created_at', LocalDateRange::businessTimezone()));
 
     $totalSpent = (clone $query)->sum('total');
