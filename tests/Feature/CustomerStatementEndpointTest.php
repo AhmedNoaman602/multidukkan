@@ -143,7 +143,20 @@ class CustomerStatementEndpointTest extends TestCase
             ->assertNotFound();
     }
 
-    public function test_store_staff_can_view_a_statement(): void
+    public function test_a_store_manager_can_view_a_statement(): void
+    {
+        $manager = User::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'store_id'  => $this->store->id,
+            'role'      => 'store_manager',
+        ]);
+
+        $this->actingAs($manager)
+            ->getJson($this->statementUrl($this->customer))
+            ->assertOk();
+    }
+
+    public function test_store_staff_cannot_view_a_statement_even_with_bad_dates(): void
     {
         $staff = User::factory()->create([
             'tenant_id' => $this->tenant->id,
@@ -153,7 +166,11 @@ class CustomerStatementEndpointTest extends TestCase
 
         $this->actingAs($staff)
             ->getJson($this->statementUrl($this->customer))
-            ->assertOk();
+            ->assertForbidden();
+
+        $this->actingAs($staff)
+            ->getJson($this->statementUrl($this->customer, ['from' => 'not-a-date']))
+            ->assertForbidden();
     }
 
     public function test_a_guest_gets_401(): void

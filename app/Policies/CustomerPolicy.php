@@ -24,6 +24,12 @@ class CustomerPolicy
         return $user->tenant_id === $customer->tenant_id;
     }
 
+    public function viewStatement(User $user, Customer $customer): bool
+    {
+        return $user->tenant_id === $customer->tenant_id
+            && in_array($user->role, ['tenant_admin', 'store_manager'], true);
+    }
+
     /**
      * Determine whether the user can create models.
      */

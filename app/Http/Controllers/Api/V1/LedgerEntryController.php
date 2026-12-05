@@ -34,8 +34,6 @@ class LedgerEntryController extends Controller
 
     public function statement(CustomerStatementRequest $request, Customer $customer, CustomerStatementService $statements)
     {
-        $this->authorize('view', $customer);
-
         $period = $request->validated();
 
         return new CustomerStatementResource(

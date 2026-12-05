@@ -11,7 +11,7 @@ class CustomerStatementRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        return $this->user()->can('viewStatement', $this->route('customer'));
     }
 
     protected function prepareForValidation(): void
