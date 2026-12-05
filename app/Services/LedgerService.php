@@ -7,6 +7,8 @@ use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
+use App\Support\LocalDateRange;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -330,6 +332,46 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
 
     return $balances;
 }
+
+    /**
+     * A customer's balance at the start of a day in the shop's calendar: the statement's opening balance.
+     */
+    public function balanceBefore(int $tenantId, int $customerId, string $date): float
+    {
+        $debits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('customer_id', $customerId)
+            ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        $credits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('customer_id', $customerId)
+            ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        return round($debits - $credits, 2);
+    }
+
+    /**
+     * A sale is dated by its invoice date; every other entry by the shop day it was entered on.
+     */
+    private function datedBefore(string $date): \Closure
+    {
+        $day      = Carbon::parse($date)->toDateString();
+        $dayStart = LocalDateRange::startOfDay($day, LocalDateRange::businessTimezone());
+
+        return fn (Builder $query) => $query
+            ->where(fn (Builder $sale) => $sale
+                ->where('ledger_entries.type', 'ORDER_CHARGE')
+                ->whereExists(fn ($order) => $order
+                    ->from('orders')
+                    ->whereColumn('orders.id', 'ledger_entries.reference_id')
+                    ->where('orders.order_date', '<', $day)))
+            ->orWhere(fn (Builder $other) => $other
+                ->where('ledger_entries.type', '!=', 'ORDER_CHARGE')
+                ->where('ledger_entries.created_at', '<', $dayStart));
+    }
 
     /**
      * Calculate a supplier's total outstanding balance by summing debits and subtracting credits in their direction.
