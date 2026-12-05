@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\CustomerStatementRequest;
+use App\Http\Resources\CustomerStatementResource;
 use Illuminate\Http\Request;
 use App\Models\Customer;
+use App\Services\CustomerStatementService;
 use App\Services\LedgerService;
 use Illuminate\Support\Facades\Auth;
 use App\Models\Supplier;
@@ -27,6 +30,17 @@ class LedgerEntryController extends Controller
             'balance'     => $balance,
             'status'      => $balance > 0 ? 'owes' : ($balance < 0 ? 'credit' : 'settled'),
         ], 200);
+    }
+
+    public function statement(CustomerStatementRequest $request, Customer $customer, CustomerStatementService $statements)
+    {
+        $this->authorize('view', $customer);
+
+        $period = $request->validated();
+
+        return new CustomerStatementResource(
+            ['customer' => $customer] + $statements->forCustomer($customer->tenant_id, $customer->id, $period['from'], $period['to'])
+        );
     }
 
     public function supplierBalance(Supplier $supplier)
