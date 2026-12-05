@@ -354,6 +354,27 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
+     * Entries dated from $from to $to inclusive, by the same rule as balanceBefore().
+     */
+    public function datedBetween(string $from, string $to): \Closure
+    {
+        $before = $this->datedBefore(Carbon::parse($to)->addDay()->toDateString());
+        $earlier = $this->datedBefore($from);
+
+        return fn (Builder $query) => $query->where($before)->whereNot($earlier);
+    }
+
+    /**
+     * The statement day of one entry: a sale's invoice date, otherwise the shop day it was entered on.
+     */
+    public function entryDay(string $type, ?string $orderDate, \DateTimeInterface $createdAt): string
+    {
+        return $type === 'ORDER_CHARGE' && $orderDate !== null
+            ? Carbon::parse($orderDate)->toDateString()
+            : Carbon::instance($createdAt)->setTimezone(LocalDateRange::businessTimezone())->toDateString();
+    }
+
+    /**
      * A sale is dated by its invoice date; every other entry by the shop day it was entered on.
      */
     private function datedBefore(string $date): \Closure
