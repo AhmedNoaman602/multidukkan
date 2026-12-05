@@ -26,6 +26,9 @@ use Illuminate\Support\Collection;
 
 class LedgerService
 {
+    public const CUSTOMER_DEBIT_TYPES  = ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'];
+    public const CUSTOMER_CREDIT_TYPES = ['PAYMENT', 'CREDIT_APPLY', 'REVERSAL'];
+
     /**
      * Create a ledger entry representing a charge for a created customer order.
      */
@@ -285,13 +288,13 @@ class LedgerService
         // Sum all entries that increase the customer's outstanding balance (debited from customer, e.g. charges, refunds).
         $debits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
-            ->whereIn('type', ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'])
+            ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
             ->sum('amount');
 
         // Sum all entries that decrease the customer's outstanding balance (credited to customer, e.g. payments, reversals).
         $credits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
-            ->whereIn('type', ['PAYMENT', 'CREDIT_APPLY','REVERSAL' ])
+            ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
             ->sum('amount');
 
         // Return the net balance rounded to 2 decimal places.
@@ -306,14 +309,14 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
 {
     $debits = LedgerEntry::where('tenant_id', $tenantId)
         ->whereIn('customer_id', $customerIds)
-        ->whereIn('type', ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'])
+        ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
         ->groupBy('customer_id')
         ->selectRaw('customer_id, SUM(amount) as total')
         ->pluck('total', 'customer_id');
 
     $credits = LedgerEntry::where('tenant_id', $tenantId)
         ->whereIn('customer_id', $customerIds)
-        ->whereIn('type', ['PAYMENT', 'CREDIT_APPLY', 'REVERSAL'])
+        ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
         ->groupBy('customer_id')
         ->selectRaw('customer_id, SUM(amount) as total')
         ->pluck('total', 'customer_id');
