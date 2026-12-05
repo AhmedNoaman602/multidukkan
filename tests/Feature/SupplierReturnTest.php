@@ -15,6 +15,8 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\LedgerService;
+use App\Support\LocalDateRange;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
@@ -423,7 +425,12 @@ class SupplierReturnTest extends TestCase
             ->assertJsonPath('meta.total', 2)
             ->assertJsonPath('totals.count', 2)
             ->assertJsonPath('totals.total_value', '200.00')
-            ->assertJsonPath('years', [(int) now()->year]);
+            ->assertJsonPath('years', [$this->shopToday()->year]);
+    }
+
+    private function shopToday(): CarbonInterface
+    {
+        return LocalDateRange::today(LocalDateRange::businessTimezone());
     }
 
     public function test_the_returns_list_filters_by_supplier_search_and_date(): void
@@ -437,7 +444,7 @@ class SupplierReturnTest extends TestCase
         $list(['supplier_id' => $this->supplier->id])->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $ours['data']['id']);
         $list(['search' => 'Nile'])->assertJsonCount(1, 'data')->assertJsonPath('data.0.supplier.name', 'Nile Tools');
         $list(['search' => $ours['data']['return_number']])->assertJsonCount(1, 'data')->assertJsonPath('totals.total_value', '100.00');
-        $list(['date_from' => now()->addDay()->toDateString()])->assertJsonCount(0, 'data')->assertJsonPath('totals.count', 0);
+        $list(['date_from' => $this->shopToday()->addDay()->toDateString()])->assertJsonCount(0, 'data')->assertJsonPath('totals.count', 0);
     }
 
     public function test_another_tenant_cannot_list_or_open_our_returns(): void
