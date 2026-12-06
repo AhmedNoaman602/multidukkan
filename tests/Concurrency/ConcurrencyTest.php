@@ -857,4 +857,82 @@ class ConcurrencyTest extends TestCase
         $this->assertSame(99, $this->stockOf($this->productA), 'Stock: 100 - 1 + 1 - 1.');
         $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
+
+    // ─── Idempotency-Key on payments ────────────────────────────────────────
+
+    private function payWithKey(string $uri, array $body, string $key)
+    {
+        return $this->actingAs($this->user)->withHeaders(['Idempotency-Key' => $key])->postJson($uri, $body);
+    }
+
+    /**
+     * The child pays 200 with key K and holds its transaction; the same request (a retry) arrives
+     * here. It must wait on the key's unique index, then replay the child's payment.
+     */
+    public function test_two_simultaneous_payments_with_one_key_save_one_payment(): void
+    {
+        $order = $this->unpaidOrder(500, now());
+        $key   = (string) \Illuminate\Support\Str::uuid();
+        $body  = ['order_id' => $order->id, 'customer_id' => $this->customer->id, 'amount' => 200, 'method' => 'cash'];
+
+        $child = $this->startChild([['op' => 'direct_payment', 'data' => $body + ['idempotency_key' => $key]]], holdSeconds: 3);
+        $retry = $this->queued(fn () => $this->payWithKey('/api/payments', $body, $key));
+        $this->finish($child);
+
+        $retry->assertStatus(201);
+        $this->assertSame(1, DB::table('payments')->where('order_id', $order->id)->count());
+        $this->assertSame(DB::table('payments')->where('order_id', $order->id)->value('id'), $retry->json('payment.id'));
+        $this->assertSame(1, DB::table('ledger_entries')->where('type', 'PAYMENT')->count());
+        $this->assertEquals(300, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    /**
+     * Same key, different customer: the two requests share no customer lock, so only the key's
+     * unique index can make the second wait. It must wait, then be refused with 409.
+     */
+    public function test_one_key_used_for_two_customers_at_once_is_refused_without_the_customer_lock(): void
+    {
+        $other = Customer::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->unpaidOrder(100, now());
+        $key = (string) \Illuminate\Support\Str::uuid();
+
+        $child = $this->startChild([['op' => 'auto_payment', 'data' => [
+            'customer_id' => $this->customer->id, 'amount' => 100, 'method' => 'cash', 'idempotency_key' => $key,
+        ]]], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->payWithKey('/api/payments/auto', [
+            'customer_id' => $other->id, 'amount' => 100, 'method' => 'cash',
+        ], $key));
+        $this->finish($child);
+
+        $second->assertStatus(409);
+        $this->assertSame(0, DB::table('payments')->where('customer_id', $other->id)->count());
+        $this->assertSame(0, DB::table('ledger_entries')->where('customer_id', $other->id)->count());
+        $this->assertSame(1, DB::table('idempotency_keys')->count());
+    }
+
+    /**
+     * The child reserves key K with a valid payment, then fails (a walk-in overpayment) and rolls
+     * back. The retry waiting on K must then go through as a normal first payment.
+     */
+    public function test_a_retry_waiting_on_a_payment_that_rolls_back_goes_through(): void
+    {
+        $order  = $this->unpaidOrder(100, now());
+        $walkIn = Customer::factory()->create(['tenant_id' => $this->tenant->id, 'is_walk_in' => true]);
+        $key    = (string) \Illuminate\Support\Str::uuid();
+        $body   = ['customer_id' => $this->customer->id, 'amount' => 100, 'method' => 'cash'];
+
+        $child = $this->startChild([
+            ['op' => 'auto_payment', 'data' => $body + ['idempotency_key' => $key]],
+            ['op' => 'auto_payment', 'data' => ['customer_id' => $walkIn->id, 'amount' => 10, 'method' => 'cash']],
+        ], pauseSeconds: 3);
+        $retry = $this->queued(fn () => $this->payWithKey('/api/payments/auto', $body, $key));
+        $child->wait();
+
+        $this->assertFalse($child->isSuccessful(), 'The child was meant to roll back.');
+        $retry->assertStatus(201);
+        $this->assertSame(1, DB::table('payments')->where('order_id', $order->id)->count());
+        $this->assertSame(1, DB::table('ledger_entries')->where('type', 'PAYMENT')->count());
+        $this->assertSame(1, DB::table('idempotency_keys')->count());
+        $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
 }

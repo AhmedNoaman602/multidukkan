@@ -77,6 +77,7 @@ return [
 
     'payment_processed' => 'Payment processed successfully',
     'payment_adjusted' => 'Payment adjusted successfully',
+    'idempotency_key_reused' => 'This payment request was already used for a different payment. Refresh the page and try again.',
     'payment_reversed' => 'Payment reversed successfully',
     'payment_distributed' => 'Payment distributed across :count order(s)',
 
