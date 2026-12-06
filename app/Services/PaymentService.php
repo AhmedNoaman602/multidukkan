@@ -8,7 +8,10 @@ use App\Models\OrderItem;
 use App\Models\User;
 use App\Models\Order;
 use App\Models\Customer;
+use App\Models\IdempotencyKey;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 /**
  * Service for processing payments and managing their impact on the ledger.
  * 
@@ -32,6 +35,11 @@ class PaymentService
         // Wrap the entire direct payment flow in a database transaction to guarantee data integrity.
         // If any step fails, all db updates (payment record, ledger entries, FIFO distribution) will roll back.
         return DB::transaction(function () use ($data , $user) {
+            $idempotency = $this->reserveIdempotencyKey($user, 'payment.direct', $data);
+            if ($idempotency?->payment_ids !== null) {
+                return Payment::findOrFail($idempotency->payment_ids[0]);
+            }
+
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
 
             $order = Order::lockForUpdate()->findOrFail($data['order_id']);
@@ -119,6 +127,9 @@ class PaymentService
                     ]);
                 }
             }
+
+            $idempotency?->update(['payment_ids' => [$payment->id]]);
+
             return $payment;
         }, attempts: 3);
     }
@@ -127,6 +138,11 @@ class PaymentService
     {
         // Wrap the auto-payment flow in a transaction to make sure all created payments are saved together.
         return DB::transaction(function () use ($data, $user) {
+            $idempotency = $this->reserveIdempotencyKey($user, 'payment.auto', $data);
+            if ($idempotency?->payment_ids !== null) {
+                return Payment::whereKey($idempotency->payment_ids)->orderBy('id')->get()->all();
+            }
+
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
             $customerId = $customer->id;
             $method     = $data['method'];
@@ -184,8 +200,47 @@ class PaymentService
                 ]);
             }
 
+            $idempotency?->update(['payment_ids' => array_map(fn (Payment $p) => $p->id, $payments)]);
+
             return $payments;
         }, attempts: 3);
+    }
+
+    private function reserveIdempotencyKey(User $user, string $operation, array $data): ?IdempotencyKey
+    {
+        $key = $data['idempotency_key'] ?? null;
+        if ($key === null) {
+            return null;
+        }
+
+        $requestHash = hash('sha256', json_encode([
+            'operation'         => $operation,
+            'customer_id'       => (int) $data['customer_id'],
+            'order_id'          => isset($data['order_id']) ? (int) $data['order_id'] : null,
+            'amount'            => number_format((float) $data['amount'], 2, '.', ''),
+            'method'            => $data['method'],
+            'payment_reference' => $data['payment_reference'] ?? null,
+        ]));
+
+        try {
+            return IdempotencyKey::create([
+                'tenant_id'       => $user->tenant_id,
+                'idempotency_key' => $key,
+                'operation'       => $operation,
+                'request_hash'    => $requestHash,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            $existing = IdempotencyKey::where('tenant_id', $user->tenant_id)
+                ->where('idempotency_key', $key)
+                ->sharedLock()
+                ->firstOrFail();
+
+            if ($existing->operation !== $operation || $existing->request_hash !== $requestHash) {
+                throw new ConflictHttpException(__('messages.idempotency_key_reused'));
+            }
+
+            return $existing;
+        }
     }
 
 

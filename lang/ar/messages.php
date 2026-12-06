@@ -77,6 +77,7 @@ return [
 
     'payment_processed' => 'تمت معالجة الدفعة بنجاح',
     'payment_adjusted' => 'تم تعديل الدفعة بنجاح',
+    'idempotency_key_reused' => 'طلب الدفع هذا استُخدم من قبل لدفعة مختلفة. حدّث الصفحة وحاول مرة أخرى.',
     'payment_reversed' => 'تم عكس الدفعة بنجاح',
     'payment_distributed' => 'تم توزيع الدفعة على :count طلب',
 

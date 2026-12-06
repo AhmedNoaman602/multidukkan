@@ -14,6 +14,12 @@ class StorePaymentRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $key = $this->header('Idempotency-Key');
+        $this->merge(['idempotency_key' => $key === '' ? null : $key]);
+    }
+
     public function rules(): array
     {
         $user     = Auth::user();
@@ -41,6 +47,7 @@ class StorePaymentRequest extends FormRequest
             'amount'      => 'required|numeric|min:0.01|max:99999999.99|decimal:0,2',
             'method'      => 'required|in:cash,bank_transfer,instapay,vodafone_cash,orange_cash,check',
             'payment_reference' => 'nullable|string|max:255',
+            'idempotency_key'   => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_-]+$/'],
         ];
     }
 }
