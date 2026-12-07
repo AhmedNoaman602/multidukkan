@@ -25,6 +25,8 @@ Anti-pattern (the original production bug): computing customer debt from orders 
 
 `GET/POST/PUT/DELETE /customers`, plus financial sub-resources: `/customers/{c}/balance`, `/ledger` (history), `/summary`, `/refund` (cash out → `REFUND`, see [payments-and-credit.md](payments-and-credit.md#refunds)).
 
+`GET /customers/{c}/statement?from=&to=` — the account statement (كشف حساب عميل): opening balance, one row per document with له / عليه and a running balance, totals, summary and closing balance. `CustomerStatementService` only groups and labels; every amount and date rule comes from `LedgerService`. Dates default to 1 January → today. Tenant admin and store managers only (`CustomerPolicy::viewStatement`; staff get 403); the walk-in customer has none (422). Printed by the frontend at `/customers/:id/statement/print`.
+
 ## Business rules
 
 1. A new order **auto-consumes available credit first** (see [order-lifecycle.md](../07-business-rules/order-lifecycle.md)) — the customer never pays cash while the store owes them money, unless credit is exhausted.
