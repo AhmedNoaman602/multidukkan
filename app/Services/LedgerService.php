@@ -354,6 +354,28 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
+     * A supplier's balance at the start of a day in the shop's calendar (positive = we owe the supplier).
+     */
+    public function supplierBalanceBefore(int $tenantId, int $supplierId, string $date): float
+    {
+        $debits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('entity_type', 'supplier')
+            ->where('entity_id', $supplierId)
+            ->where('direction', 'debit')
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        $credits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('entity_type', 'supplier')
+            ->where('entity_id', $supplierId)
+            ->where('direction', 'credit')
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        return round($debits - $credits, 2);
+    }
+
+    /**
      * Entries dated from $from to $to inclusive, by the same rule as balanceBefore().
      */
     public function datedBetween(string $from, string $to): \Closure
