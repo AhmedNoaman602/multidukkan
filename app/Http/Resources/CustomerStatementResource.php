@@ -17,7 +17,9 @@ class CustomerStatementResource extends JsonResource
         return [
             'customer' => [
                 'id'   => $this->resource['customer']->id,
-                'name' => $this->resource['customer']->name,
+                'code'  => $this->resource['customer']->code,
+                'name'  => $this->resource['customer']->name,
+                'phone' => $this->resource['customer']->phone,
             ],
             'from'    => $this->resource['from'],
             'to'      => $this->resource['to'],

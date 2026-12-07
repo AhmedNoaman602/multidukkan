@@ -78,12 +78,15 @@ class CustomerStatementEndpointTest extends TestCase
     public function test_it_returns_the_statement_with_money_as_strings(): void
     {
         $order = $this->sellAndPay();
+        $this->customer->update(['code' => 'C-007', 'phone' => '01001234567']);
 
         $this->actingAs($this->admin)
             ->getJson($this->statementUrl($this->customer, ['from' => '2026-12-01', 'to' => '2026-12-31']))
             ->assertOk()
             ->assertJsonPath('data.customer.id', $this->customer->id)
             ->assertJsonPath('data.customer.name', $this->customer->name)
+            ->assertJsonPath('data.customer.code', 'C-007')
+            ->assertJsonPath('data.customer.phone', '01001234567')
             ->assertJsonPath('data.from', '2026-12-01')
             ->assertJsonPath('data.to', '2026-12-31')
             ->assertJsonPath('data.opening', '0.00')
