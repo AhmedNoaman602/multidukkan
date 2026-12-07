@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Inventory;
+use App\Models\LedgerEntry;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\Store;
@@ -48,17 +49,18 @@ class SupplierStatementTest extends TestCase
         $this->travelTo(Carbon::parse($cairoTime, 'Africa/Cairo'));
     }
 
-    private function purchase(int $quantity, float $unitPrice = 100, ?Supplier $supplier = null): PurchaseOrder
+    private function purchase(int $quantity, float $unitPrice = 100, ?Supplier $supplier = null, ?string $orderDate = null): PurchaseOrder
     {
-        $id = $this->actingAs($this->admin)->postJson('/api/purchase-orders', [
+        $id = $this->actingAs($this->admin)->postJson('/api/purchase-orders', array_filter([
             'supplier_id' => ($supplier ?? $this->supplier)->id,
+            'order_date'  => $orderDate,
             'items'       => [[
                 'product_id'   => $this->product->id,
                 'quantity'     => $quantity,
                 'warehouse_id' => $this->shelf->id,
                 'unit_price'   => $unitPrice,
             ]],
-        ])->assertCreated()->json('data.id');
+        ]))->assertCreated()->json('data.id');
 
         return PurchaseOrder::findOrFail($id);
     }
@@ -118,5 +120,41 @@ class SupplierStatementTest extends TestCase
 
         $this->assertEquals(500, $this->openingOn('2026-12-02'));
         $this->assertEquals(300, $this->ledger->supplierBalanceBefore($this->tenant->id, $other->id, '2026-12-02'));
+    }
+
+    public function test_a_purchase_entered_late_counts_from_its_invoice_date(): void
+    {
+        $this->enteredAt('2026-12-05 12:00');
+        $this->purchase(5, 100, null, '2026-12-01');
+
+        $this->assertEquals(0, $this->openingOn('2026-12-01'));
+        $this->assertEquals(500, $this->openingOn('2026-12-02'));
+    }
+
+    public function test_cancelling_a_late_purchase_counts_on_the_day_it_was_cancelled(): void
+    {
+        $this->enteredAt('2026-12-05 12:00');
+        $po = $this->purchase(5, 100, null, '2026-12-01');
+
+        $this->enteredAt('2026-12-07 12:00');
+        $this->actingAs($this->admin)->deleteJson("/api/purchase-orders/{$po->id}")->assertOk();
+
+        $this->assertEquals(500, $this->openingOn('2026-12-02'));
+        $this->assertEquals(500, $this->openingOn('2026-12-07'));
+        $this->assertEquals(0, $this->openingOn('2026-12-08'));
+    }
+
+    public function test_a_late_purchase_falls_in_the_period_of_its_invoice_date(): void
+    {
+        $this->enteredAt('2026-12-05 12:00');
+        $po = $this->purchase(5, 100, null, '2026-12-01');
+
+        $charge = LedgerEntry::where('type', 'PURCHASE_CHARGE')->where('reference_id', $po->id)->firstOrFail();
+        $inPeriod = fn (string $from, string $to) => LedgerEntry::whereKey($charge->id)
+            ->where($this->ledger->datedBetween($from, $to))->exists();
+
+        $this->assertTrue($inPeriod('2026-12-01', '2026-12-03'));
+        $this->assertFalse($inPeriod('2026-12-04', '2026-12-31'));
+        $this->assertSame('2026-12-01', $this->ledger->entryDay($charge->type, $po->order_date, $charge->created_at));
     }
 }
