@@ -78,6 +78,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/customers/{customer}/ledger', [LedgerEntryController::class, 'history']);
     Route::post('/customers/{customer}/refund', [CustomerController::class, 'refund']);
     Route::get('/customers/{customer}/summary', [LedgerEntryController::class, 'summary']);
+    Route::get('/customers/{customer}/statement', [LedgerEntryController::class, 'statement']);
 
     Route::get('products', [ProductController::class, 'index']);
     Route::get('products/{product}/suppliers', [ProductController::class, 'suppliers']);

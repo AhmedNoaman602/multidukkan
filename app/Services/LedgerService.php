@@ -7,6 +7,8 @@ use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
+use App\Support\LocalDateRange;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +28,9 @@ use Illuminate\Support\Collection;
 
 class LedgerService
 {
+    public const CUSTOMER_DEBIT_TYPES  = ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'];
+    public const CUSTOMER_CREDIT_TYPES = ['PAYMENT', 'CREDIT_APPLY', 'REVERSAL'];
+
     /**
      * Create a ledger entry representing a charge for a created customer order.
      */
@@ -285,13 +290,13 @@ class LedgerService
         // Sum all entries that increase the customer's outstanding balance (debited from customer, e.g. charges, refunds).
         $debits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
-            ->whereIn('type', ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'])
+            ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
             ->sum('amount');
 
         // Sum all entries that decrease the customer's outstanding balance (credited to customer, e.g. payments, reversals).
         $credits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
-            ->whereIn('type', ['PAYMENT', 'CREDIT_APPLY','REVERSAL' ])
+            ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
             ->sum('amount');
 
         // Return the net balance rounded to 2 decimal places.
@@ -306,14 +311,14 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
 {
     $debits = LedgerEntry::where('tenant_id', $tenantId)
         ->whereIn('customer_id', $customerIds)
-        ->whereIn('type', ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'])
+        ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
         ->groupBy('customer_id')
         ->selectRaw('customer_id, SUM(amount) as total')
         ->pluck('total', 'customer_id');
 
     $credits = LedgerEntry::where('tenant_id', $tenantId)
         ->whereIn('customer_id', $customerIds)
-        ->whereIn('type', ['PAYMENT', 'CREDIT_APPLY', 'REVERSAL'])
+        ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
         ->groupBy('customer_id')
         ->selectRaw('customer_id, SUM(amount) as total')
         ->pluck('total', 'customer_id');
@@ -327,6 +332,67 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
 
     return $balances;
 }
+
+    /**
+     * A customer's balance at the start of a day in the shop's calendar: the statement's opening balance.
+     */
+    public function balanceBefore(int $tenantId, int $customerId, string $date): float
+    {
+        $debits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('customer_id', $customerId)
+            ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        $credits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('customer_id', $customerId)
+            ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        return round($debits - $credits, 2);
+    }
+
+    /**
+     * Entries dated from $from to $to inclusive, by the same rule as balanceBefore().
+     */
+    public function datedBetween(string $from, string $to): \Closure
+    {
+        $before = $this->datedBefore(Carbon::parse($to)->addDay()->toDateString());
+        $earlier = $this->datedBefore($from);
+
+        return fn (Builder $query) => $query->where($before)->whereNot($earlier);
+    }
+
+    /**
+     * The statement day of one entry: a sale's invoice date, otherwise the shop day it was entered on.
+     */
+    public function entryDay(string $type, ?string $orderDate, \DateTimeInterface $createdAt): string
+    {
+        return $type === 'ORDER_CHARGE' && $orderDate !== null
+            ? Carbon::parse($orderDate)->toDateString()
+            : Carbon::instance($createdAt)->setTimezone(LocalDateRange::businessTimezone())->toDateString();
+    }
+
+    /**
+     * A sale is dated by its invoice date; every other entry by the shop day it was entered on.
+     */
+    private function datedBefore(string $date): \Closure
+    {
+        $day      = Carbon::parse($date)->toDateString();
+        $dayStart = LocalDateRange::startOfDay($day, LocalDateRange::businessTimezone());
+
+        return fn (Builder $query) => $query
+            ->where(fn (Builder $sale) => $sale
+                ->where('ledger_entries.type', 'ORDER_CHARGE')
+                ->whereExists(fn ($order) => $order
+                    ->from('orders')
+                    ->whereColumn('orders.id', 'ledger_entries.reference_id')
+                    ->where('orders.order_date', '<', $day)))
+            ->orWhere(fn (Builder $other) => $other
+                ->where('ledger_entries.type', '!=', 'ORDER_CHARGE')
+                ->where('ledger_entries.created_at', '<', $dayStart));
+    }
 
     /**
      * Calculate a supplier's total outstanding balance by summing debits and subtracting credits in their direction.
