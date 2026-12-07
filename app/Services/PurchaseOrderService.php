@@ -127,6 +127,7 @@ class PurchaseOrderService
                 'supplier_id' => $data['supplier_id'],
                 'supplier_name_snapshot' => $supplier?->name,
                 'notes' => $data['notes'] ?? null,
+                'order_date' => $data['order_date'] ?? LocalDateRange::today(LocalDateRange::businessTimezone())->toDateString(),
                 'invoice_number' => $this->generateInvoiceNumber($user->tenant_id),
                 'total' => 0,
             ]);

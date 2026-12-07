@@ -16,6 +16,7 @@ class PurchaseOrder extends Model
         'supplier_id',
         'supplier_name_snapshot',
         'total',
+        'order_date',
         'notes',
     ];
     public function tenant()

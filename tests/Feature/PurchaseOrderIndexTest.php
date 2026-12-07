@@ -123,9 +123,9 @@ class PurchaseOrderIndexTest extends TestCase
 
     public function test_index_derives_distinct_years_newest_first(): void
     {
-        $this->purchaseOrder(['created_at' => '2024-03-04 09:00:00']);
-        $this->purchaseOrder(['created_at' => '2026-01-09 09:00:00']);
-        $this->purchaseOrder(['created_at' => '2026-07-22 09:00:00']);
+        $this->purchaseOrder(['order_date' => '2024-03-04']);
+        $this->purchaseOrder(['order_date' => '2026-01-09']);
+        $this->purchaseOrder(['order_date' => '2026-07-22']);
 
         $years = $this->actingAs($this->admin)
             ->getJson('/api/purchase-orders')

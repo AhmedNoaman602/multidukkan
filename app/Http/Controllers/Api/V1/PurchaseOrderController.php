@@ -27,7 +27,7 @@ class PurchaseOrderController extends Controller
     $user = auth()->user();
 
     $years = PurchaseOrder::where('tenant_id', $user->tenant_id)
-        ->selectRaw('DISTINCT substr(created_at, 1, 4) as year')
+        ->selectRaw('DISTINCT substr(order_date, 1, 4) as year')
         ->orderByDesc('year')
         ->pluck('year')
         ->map(fn ($y) => (int) $y)
@@ -43,7 +43,7 @@ class PurchaseOrderController extends Controller
         })
         ->when($request->validated('product_id'), fn ($q, $productId) =>
             $q->whereHas('items', fn ($items) => $items->where('product_id', $productId)))
-        ->tap(fn($q) => LocalDateRange::apply($q, $request, 'created_at', LocalDateRange::businessTimezone()));
+        ->tap(fn($q) => LocalDateRange::applyCalendarDate($q, $request, 'order_date', LocalDateRange::businessTimezone()));
 
     $totalSpent = (clone $query)->sum('total');
 

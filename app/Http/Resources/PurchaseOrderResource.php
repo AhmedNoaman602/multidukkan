@@ -28,6 +28,7 @@ class PurchaseOrderResource extends JsonResource
         'supplier_name'  => $this->supplier_name_snapshot ?? $this->supplier?->name ?? __('messages.deleted_supplier'),
         'supplier_phone' => $this->supplier->phone ?? '',
         'notes'          => $this->notes,
+        'order_date'     => $this->order_date,
         'subtotal'       => Money::total($subtotal),
         'total'          => $total,
         'status'         => $this->resolveStatus($totalPaid, $total),
