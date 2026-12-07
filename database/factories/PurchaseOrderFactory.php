@@ -21,6 +21,7 @@ class PurchaseOrderFactory extends Factory
             'supplier_id' => null,
             'invoice_number' => now()->year . '-' . $this->faker->unique()->numberBetween(1, 999999),
             'total'       => 0,
+            'order_date'  => now(config('app.business_timezone'))->toDateString(),
             'notes'       => $this->faker->sentence(),
         ];
     }

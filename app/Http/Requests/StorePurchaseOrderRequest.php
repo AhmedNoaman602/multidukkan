@@ -8,6 +8,7 @@ use App\Models\Supplier;
 use App\Models\Product;
 use App\Models\Warehouse;
 use App\Rules\BelongsToTenant;
+use App\Support\LocalDateRange;
 
 class StorePurchaseOrderRequest extends FormRequest
 {
@@ -31,6 +32,11 @@ class StorePurchaseOrderRequest extends FormRequest
     return [
         'supplier_id'          => ['required', 'integer', new BelongsToTenant(Supplier::class, $tenantId)],
         'notes'                => ['nullable', 'string'],
+        'order_date'           => [
+            'nullable',
+            'date_format:Y-m-d',
+            'before_or_equal:'.LocalDateRange::today(LocalDateRange::businessTimezone())->toDateString(),
+        ],
         'items'                => ['required', 'array', 'min:1'],
         'items.*.product_id'   => ['required', 'integer', new BelongsToTenant(Product::class, $tenantId)],
         'items.*.warehouse_id' => ['required', 'integer', new BelongsToTenant(Warehouse::class, $tenantId)],
