@@ -6,6 +6,8 @@ The purchasing side mirrors the sales side: PO ≈ order, supplier payment ≈ p
 
 Tenant-scoped, soft-deletable. Financial position via `LedgerService::getSupplierBalance()` (positive = tenant owes supplier); lists batch with `getBalancesForSuppliers()`. Sub-resources: `/suppliers/{s}/balance`, `/ledger`, `/summary`, `/products`.
 
+`GET /suppliers/{s}/statement?from=&to=` — the account statement (كشف حساب مورد): opening balance, one row per document with a running balance, totals, summary and closing balance (= `getSupplierBalance()` when `to` is today). `SupplierStatementService` only groups and labels; every amount and date rule comes from `LedgerService`. `debit` / `credit` keep the ledger's direction (a purchase is a debit); the page prints debit as له. Purchases are dated by their invoice date, everything else by the shop day it was entered. Dates default to 1 January → today. Tenant admin only (`SupplierPolicy::view`; managers and staff get 403).
+
 **`supplier_products` pivot** (managed via `SupplierProductController` attach/bulk/update/detach, and auto-updated by every PO): `cost_price`, `last_purchase_price`, `last_purchased_at`, `is_preferred`, `notes`. This is purchasing intelligence per supplier — distinct from the product's blended `cost_price`.
 
 ## Purchase orders (`PurchaseOrderService::createPurchaseOrder`)
