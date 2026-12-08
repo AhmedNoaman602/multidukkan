@@ -49,6 +49,7 @@ class PurchaseOrderController extends Controller
 
     $settled = DB::table('supplier_payments')
         ->whereIn('purchase_order_id', (clone $query)->select('id'))
+        ->whereNull('deleted_at')
         ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN 0 ELSE amount END), 0) as paid")
         ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN amount ELSE 0 END), 0) as returned")
         ->first();

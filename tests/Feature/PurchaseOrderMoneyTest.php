@@ -353,7 +353,7 @@ class PurchaseOrderMoneyTest extends TestCase
             ->deleteJson("/api/supplier-payments/{$paymentId}")
             ->assertStatus(200);
 
-        $this->assertDatabaseMissing('supplier_payments', ['id' => $paymentId]);
+        $this->assertSoftDeleted('supplier_payments', ['id' => $paymentId]);
         $this->assertDatabaseHas('ledger_entries', [
             'reference_type' => 'supplier_payment',
             'reference_id'   => $paymentId,
@@ -426,7 +426,7 @@ class PurchaseOrderMoneyTest extends TestCase
 
         $service->reversePayment($requestA, $this->user);
 
-        $this->assertDatabaseMissing('supplier_payments', ['id' => $paymentId]);
+        $this->assertSoftDeleted('supplier_payments', ['id' => $paymentId]);
         $this->assertEquals(1, \App\Models\LedgerEntry::where([
             'reference_type' => 'supplier_payment',
             'reference_id'   => $paymentId,

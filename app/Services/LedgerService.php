@@ -354,6 +354,28 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
+     * A supplier's balance at the start of a day in the shop's calendar (positive = we owe the supplier).
+     */
+    public function supplierBalanceBefore(int $tenantId, int $supplierId, string $date): float
+    {
+        $debits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('entity_type', 'supplier')
+            ->where('entity_id', $supplierId)
+            ->where('direction', 'debit')
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        $credits = LedgerEntry::where('tenant_id', $tenantId)
+            ->where('entity_type', 'supplier')
+            ->where('entity_id', $supplierId)
+            ->where('direction', 'credit')
+            ->where($this->datedBefore($date))
+            ->sum('amount');
+
+        return round($debits - $credits, 2);
+    }
+
+    /**
      * Entries dated from $from to $to inclusive, by the same rule as balanceBefore().
      */
     public function datedBetween(string $from, string $to): \Closure
@@ -365,17 +387,17 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
-     * The statement day of one entry: a sale's invoice date, otherwise the shop day it was entered on.
+     * The statement day of one entry: a sale's or purchase's invoice date, otherwise the shop day it was entered on.
      */
     public function entryDay(string $type, ?string $orderDate, \DateTimeInterface $createdAt): string
     {
-        return $type === 'ORDER_CHARGE' && $orderDate !== null
+        return in_array($type, ['ORDER_CHARGE', 'PURCHASE_CHARGE'], true) && $orderDate !== null
             ? Carbon::parse($orderDate)->toDateString()
             : Carbon::instance($createdAt)->setTimezone(LocalDateRange::businessTimezone())->toDateString();
     }
 
     /**
-     * A sale is dated by its invoice date; every other entry by the shop day it was entered on.
+     * A sale or purchase is dated by its invoice date; every other entry by the shop day it was entered on.
      */
     private function datedBefore(string $date): \Closure
     {
@@ -389,8 +411,14 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
                     ->from('orders')
                     ->whereColumn('orders.id', 'ledger_entries.reference_id')
                     ->where('orders.order_date', '<', $day)))
+            ->orWhere(fn (Builder $purchase) => $purchase
+                ->where('ledger_entries.type', 'PURCHASE_CHARGE')
+                ->whereExists(fn ($order) => $order
+                    ->from('purchase_orders')
+                    ->whereColumn('purchase_orders.id', 'ledger_entries.reference_id')
+                    ->where('purchase_orders.order_date', '<', $day)))
             ->orWhere(fn (Builder $other) => $other
-                ->where('ledger_entries.type', '!=', 'ORDER_CHARGE')
+                ->whereNotIn('ledger_entries.type', ['ORDER_CHARGE', 'PURCHASE_CHARGE'])
                 ->where('ledger_entries.created_at', '<', $dayStart));
     }
 

@@ -4,10 +4,13 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\CustomerStatementRequest;
+use App\Http\Requests\SupplierStatementRequest;
 use App\Http\Resources\CustomerStatementResource;
+use App\Http\Resources\SupplierStatementResource;
 use Illuminate\Http\Request;
 use App\Models\Customer;
 use App\Services\CustomerStatementService;
+use App\Services\SupplierStatementService;
 use App\Services\LedgerService;
 use Illuminate\Support\Facades\Auth;
 use App\Models\Supplier;
@@ -38,6 +41,15 @@ class LedgerEntryController extends Controller
 
         return new CustomerStatementResource(
             ['customer' => $customer] + $statements->forCustomer($customer->tenant_id, $customer->id, $period['from'], $period['to'])
+        );
+    }
+
+    public function supplierStatement(SupplierStatementRequest $request, Supplier $supplier, SupplierStatementService $statements)
+    {
+        $period = $request->validated();
+
+        return new SupplierStatementResource(
+            ['supplier' => $supplier] + $statements->forSupplier($supplier->tenant_id, $supplier->id, $period['from'], $period['to'])
         );
     }
 

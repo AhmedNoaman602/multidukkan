@@ -211,7 +211,7 @@ class SupplierCreditTest extends TestCase
         $this->actingAs($this->user)->deleteJson("/api/purchase-orders/{$poId}")->assertOk();
 
         $this->assertSoftDeleted('purchase_orders', ['id' => $poId]);
-        $this->assertDatabaseMissing('supplier_payments', ['id' => $creditId]);
+        $this->assertSoftDeleted('supplier_payments', ['id' => $creditId]);
         $this->assertDatabaseHas('ledger_entries', [
             'type' => 'SUPPLIER_PAYMENT_REVERSAL', 'direction' => 'debit', 'amount' => 200, 'reference_id' => $creditId,
         ]);
@@ -230,7 +230,7 @@ class SupplierCreditTest extends TestCase
         $this->actingAs($this->user)->deleteJson("/api/purchase-orders/{$poId}")->assertStatus(422);
 
         $this->assertDatabaseHas('purchase_orders', ['id' => $poId, 'deleted_at' => null]);
-        $this->assertDatabaseHas('supplier_payments', ['purchase_order_id' => $poId, 'method' => 'credit', 'amount' => 50]);
+        $this->assertDatabaseHas('supplier_payments', ['purchase_order_id' => $poId, 'method' => 'credit', 'amount' => 50, 'deleted_at' => null]);
         $this->assertSame(0, $this->ledgerCount('SUPPLIER_CREDIT_RESTORED'));
         $this->assertEquals(100, $this->balance());
     }
@@ -243,7 +243,7 @@ class SupplierCreditTest extends TestCase
 
         $this->actingAs($this->user)->deleteJson("/api/supplier-payments/{$creditId}")->assertStatus(422);
 
-        $this->assertDatabaseHas('supplier_payments', ['id' => $creditId]);
+        $this->assertDatabaseHas('supplier_payments', ['id' => $creditId, 'deleted_at' => null]);
         $this->assertSame(0, $this->ledgerCount('SUPPLIER_PAYMENT_REVERSAL'));
         $this->assertEquals(-300, $this->balance());
     }
@@ -255,7 +255,7 @@ class SupplierCreditTest extends TestCase
 
         $this->actingAs($this->user)->deleteJson("/api/supplier-payments/{$creditId}")->assertOk();
 
-        $this->assertDatabaseMissing('supplier_payments', ['id' => $creditId]);
+        $this->assertSoftDeleted('supplier_payments', ['id' => $creditId]);
         $this->assertEquals(0, $this->balance());
     }
 
@@ -267,7 +267,7 @@ class SupplierCreditTest extends TestCase
 
         $this->actingAs($this->user)->deleteJson("/api/supplier-payments/{$creditId}")->assertStatus(422);
 
-        $this->assertDatabaseHas('supplier_payments', ['id' => $creditId]);
+        $this->assertDatabaseHas('supplier_payments', ['id' => $creditId, 'deleted_at' => null]);
         $this->assertSame(0, $this->ledgerCount('SUPPLIER_PAYMENT_REVERSAL'));
         $this->assertEquals(-100, $this->balance());
     }
