@@ -46,6 +46,7 @@ class PurchaseOrder extends Model
             SELECT COALESCE(SUM(amount), 0)
             FROM supplier_payments
             WHERE supplier_payments.purchase_order_id = purchase_orders.id
+              AND supplier_payments.deleted_at IS NULL
         )');
     }
 

@@ -137,9 +137,8 @@ class SupplierPaymentService
     /**
      * Reverse (void) a supplier payment entirely — no partial-refund concept exists
      * for supplier payments. Posts a SUPPLIER_PAYMENT_REVERSAL ledger entry for the
-     * full amount, then removes the payment record — mirrors how OrderService::cancelOrder
-     * hard-deletes credit Payment rows once their ledger effect has been reversed;
-     * the ledger entries are what balance math depends on, not the payment row itself.
+     * full amount, then soft-deletes the payment: it no longer counts as paid, but its
+     * method and purchase stay on record.
      */
     public function reversePayment(SupplierPayment $payment, User $user): void
     {
