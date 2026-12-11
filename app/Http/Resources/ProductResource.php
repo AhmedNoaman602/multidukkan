@@ -50,15 +50,15 @@ class ProductResource extends JsonResource
     ];
 }
 
-    // Margin % = (price − cost) / price × 100, same rounding and zero-price rule as the report.
+    // Markup on cost: (price − cost) / cost × 100. Reports keep margin on sales.
     private function marginPercent($price): ?float
     {
-        if ($this->cost_price === null) {
+        $cost = $this->cost_price === null ? null : (float) $this->cost_price;
+
+        if ($cost === null || $cost <= 0) {
             return null;
         }
 
-        $price = (float) $price;
-
-        return $price > 0 ? round(($price - $this->cost_price) / $price * 100, 1) : 0.0;
+        return round(((float) $price - $cost) / $cost * 100, 1);
     }
 }
