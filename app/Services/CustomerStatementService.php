@@ -49,7 +49,8 @@ class CustomerStatementService
                 'credit' => round(collect($rows)->sum('credit'), 2),
             ],
             'summary' => [
-                'opening'   => $total('opening', 'debit'),
+                'opening'        => $total('opening', 'debit'),
+                'opening_credit' => $total('opening', 'credit'),
                 'sales'     => $total('sale', 'debit'),
                 'cancelled' => $total('cancel', 'credit'),
                 'returns'   => $total('return', 'credit'),
@@ -135,6 +136,8 @@ class CustomerStatementService
             $entry->type === 'ORDER_CHARGE' && $entry->order_kind === Order::KIND_OPENING
                                                                   => "opening:{$entry->reference_id}",
             $entry->type === 'ORDER_CHARGE'                       => "sale:{$entry->reference_id}",
+            $entry->type === 'CREDIT_APPLY' && $entry->reference_type === 'opening'
+                                                                  => "opening:entry-{$entry->id}",
             $entry->type === 'REVERSAL',
             $entry->type === 'CREDIT_APPLY' && $entry->reference_type === 'order'
                                                                   => "cancel:{$entry->reference_id}",

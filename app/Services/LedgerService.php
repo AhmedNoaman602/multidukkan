@@ -512,6 +512,28 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
+     * Credit a customer had in the previous program, dated the eve of go-live (the moment given).
+     */
+    public function openingCredit(array $data): LedgerEntry
+    {
+        $entry = new LedgerEntry([
+            'tenant_id'      => $data['tenant_id'],
+            'customer_id'    => $data['customer_id'],
+            'store_id'       => $data['store_id'],
+            'user_id'        => $data['user_id'] ?? null,
+            'type'           => 'CREDIT_APPLY',
+            'amount'         => $data['amount'],
+            'description'    => 'Opening credit',
+            'reference_type' => 'opening',
+            'reference_id'   => $data['customer_id'],
+        ]);
+        $entry->created_at = $data['dated_at'];
+        $entry->save();
+
+        return $entry;
+    }
+
+    /**
      * Create a ledger entry representing credit consumed when credit is used to pay for an order.
      */
     public function consumeCredit(array $data): LedgerEntry

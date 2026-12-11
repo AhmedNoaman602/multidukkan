@@ -7,6 +7,7 @@ use App\Models\LedgerEntry;
 use App\Models\Order;
 use App\Models\Store;
 use App\Models\User;
+use App\Support\LocalDateRange;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -25,13 +26,7 @@ class OpeningBalanceService
      */
     public function openCustomer(Customer $customer, int $storeId, float $amount, string $date, User $user): Order
     {
-        if ($amount <= 0) {
-            throw ValidationException::withMessages(['amount' => __('messages.opening_amount_positive')]);
-        }
-
-        if (! Store::where('tenant_id', $customer->tenant_id)->whereKey($storeId)->exists()) {
-            throw ValidationException::withMessages(['store_id' => __('messages.opening_invalid_store')]);
-        }
+        $this->assertValidInput($customer, $storeId, $amount);
 
         for ($attempt = 1; $attempt <= self::MAX_NUMBER_RETRIES; $attempt++) {
             try {
@@ -79,21 +74,61 @@ class OpeningBalanceService
         });
     }
 
+    /**
+     * Credit a customer had in the previous program (paid in advance): one CREDIT_APPLY, no document.
+     */
+    public function openCustomerCredit(Customer $customer, int $storeId, float $amount, string $date, User $user): LedgerEntry
+    {
+        $this->assertValidInput($customer, $storeId, $amount);
+
+        return DB::transaction(function () use ($customer, $storeId, $amount, $date, $user) {
+            $customer = Customer::withoutGlobalScopes()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+
+            $this->assertCustomerCanOpen($customer);
+
+            return $this->ledger->openingCredit([
+                'tenant_id'   => $customer->tenant_id,
+                'customer_id' => $customer->id,
+                'store_id'    => $storeId,
+                'user_id'     => $user->id,
+                'amount'      => round($amount, 2),
+                'dated_at'    => LocalDateRange::startOfDay($date, LocalDateRange::businessTimezone()),
+            ]);
+        });
+    }
+
+    private function assertValidInput(Customer $customer, int $storeId, float $amount): void
+    {
+        if ($amount <= 0) {
+            throw ValidationException::withMessages(['amount' => __('messages.opening_amount_positive')]);
+        }
+
+        if (! Store::where('tenant_id', $customer->tenant_id)->whereKey($storeId)->exists()) {
+            throw ValidationException::withMessages(['store_id' => __('messages.opening_invalid_store')]);
+        }
+    }
+
+    /**
+     * A customer gets one opening — a debt or a credit — and only before any real activity.
+     */
     private function assertCustomerCanOpen(Customer $customer): void
     {
         if ($customer->is_walk_in) {
             throw ValidationException::withMessages(['customer' => __('messages.opening_walk_in')]);
         }
 
-        $orders = Order::withoutGlobalScopes()->where('customer_id', $customer->id);
+        $orders  = Order::withoutGlobalScopes()->where('customer_id', $customer->id);
+        $entries = LedgerEntry::withoutGlobalScopes()->where('customer_id', $customer->id);
 
-        if ((clone $orders)->opening()->whereNull('deleted_at')->exists()) {
+        $hasOpening = (clone $orders)->opening()->whereNull('deleted_at')->exists()
+            || (clone $entries)->where('reference_type', 'opening')->exists();
+
+        if ($hasOpening) {
             throw ValidationException::withMessages(['customer' => __('messages.opening_already_exists')]);
         }
 
         $hasActivity = (clone $orders)->sales()->exists()
-            || LedgerEntry::withoutGlobalScopes()
-                ->where('customer_id', $customer->id)
+            || (clone $entries)
                 ->whereNot(fn ($q) => $q->where('reference_type', 'order')->whereIn('reference_id', (clone $orders)->opening()->select('id')))
                 ->exists();
 
