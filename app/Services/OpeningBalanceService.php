@@ -1,0 +1,122 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Customer;
+use App\Models\LedgerEntry;
+use App\Models\Order;
+use App\Models\Store;
+use App\Models\User;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class OpeningBalanceService
+{
+    private const MAX_NUMBER_RETRIES = 3;
+    private const CUSTOMER_PREFIX = 'OB-';
+
+    public function __construct(private LedgerService $ledger)
+    {
+    }
+
+    /**
+     * Brings an old debt from the previous program in as one item-less opening invoice.
+     */
+    public function openCustomer(Customer $customer, int $storeId, float $amount, string $date, User $user): Order
+    {
+        if ($amount <= 0) {
+            throw ValidationException::withMessages(['amount' => __('messages.opening_amount_positive')]);
+        }
+
+        if (! Store::where('tenant_id', $customer->tenant_id)->whereKey($storeId)->exists()) {
+            throw ValidationException::withMessages(['store_id' => __('messages.opening_invalid_store')]);
+        }
+
+        for ($attempt = 1; $attempt <= self::MAX_NUMBER_RETRIES; $attempt++) {
+            try {
+                return $this->openCustomerAttempt($customer, $storeId, $amount, $date, $user);
+            } catch (QueryException $e) {
+                if (! $this->isDuplicateInvoiceNumber($e) || $attempt === self::MAX_NUMBER_RETRIES) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    private function openCustomerAttempt(Customer $customer, int $storeId, float $amount, string $date, User $user): Order
+    {
+        return DB::transaction(function () use ($customer, $storeId, $amount, $date, $user) {
+            $customer = Customer::withoutGlobalScopes()->whereKey($customer->id)->lockForUpdate()->firstOrFail();
+
+            $this->assertCustomerCanOpen($customer);
+
+            $order = Order::create([
+                'tenant_id'              => $customer->tenant_id,
+                'store_id'               => $storeId,
+                'customer_id'            => $customer->id,
+                'kind'                   => Order::KIND_OPENING,
+                'customer_name_snapshot' => $customer->name,
+                'created_by'             => $user->id,
+                'notes'                  => 'Opening balance',
+                'discount'               => 0,
+                'total'                  => round($amount, 2),
+                'invoice_number'         => $this->nextNumber($customer->tenant_id),
+                'order_date'             => $date,
+            ]);
+
+            $this->ledger->chargeOrder([
+                'tenant_id'      => $customer->tenant_id,
+                'customer_id'    => $customer->id,
+                'store_id'       => $storeId,
+                'order_id'       => $order->id,
+                'amount'         => $order->total,
+                'invoice_number' => $order->invoice_number,
+                'user_id'        => $user->id,
+            ]);
+
+            return $order;
+        });
+    }
+
+    private function assertCustomerCanOpen(Customer $customer): void
+    {
+        if ($customer->is_walk_in) {
+            throw ValidationException::withMessages(['customer' => __('messages.opening_walk_in')]);
+        }
+
+        $orders = Order::withoutGlobalScopes()->where('customer_id', $customer->id);
+
+        if ((clone $orders)->opening()->whereNull('deleted_at')->exists()) {
+            throw ValidationException::withMessages(['customer' => __('messages.opening_already_exists')]);
+        }
+
+        $hasActivity = (clone $orders)->sales()->exists()
+            || LedgerEntry::withoutGlobalScopes()
+                ->where('customer_id', $customer->id)
+                ->whereNot(fn ($q) => $q->where('reference_type', 'order')->whereIn('reference_id', (clone $orders)->opening()->select('id')))
+                ->exists();
+
+        if ($hasActivity) {
+            throw ValidationException::withMessages(['customer' => __('messages.opening_after_activity')]);
+        }
+    }
+
+    private function nextNumber(int $tenantId): string
+    {
+        $last = Order::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('invoice_number', 'like', self::CUSTOMER_PREFIX.'%')
+            ->pluck('invoice_number')
+            ->map(fn (string $number) => (int) substr($number, strlen(self::CUSTOMER_PREFIX)))
+            ->max() ?? 0;
+
+        return self::CUSTOMER_PREFIX.str_pad((string) ($last + 1), 3, '0', STR_PAD_LEFT);
+    }
+
+    private function isDuplicateInvoiceNumber(QueryException $e): bool
+    {
+        return $e->getCode() === '23000'
+            && str_contains($e->getMessage(), 'orders_tenant_id_invoice_number_unique');
+    }
+}
