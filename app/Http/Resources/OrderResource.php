@@ -45,6 +45,7 @@ class OrderResource extends JsonResource
     return [
         'id'         => $this->id,
         'invoice_number' => $this->invoice_number,
+        'kind'       => $this->kind,
         'tenant_id'  => $this->tenant_id,
         'store_id'   => $this->store_id,
         'customer_id'=> $this->customer_id,
@@ -92,7 +93,7 @@ class OrderResource extends JsonResource
             ...($this->relationLoaded('customerReturns') ? ['returned_quantity' => $this->returnedQuantity($item->id)] : []),
         ]),
         'amount_remaining' => max(0, round($total - $totalPaid , 2)),
-        ...($showsCost ? $this->profitFields($total) : []),
+        ...($showsCost && ! $this->isOpening() ? $this->profitFields($total) : []),
         'created_at' => $this->created_at?->toIso8601ZuluString('microsecond'),
         'order_date' => $this->order_date,
         'has_active_return' => $hasActiveReturn = $this->hasActiveReturn(),

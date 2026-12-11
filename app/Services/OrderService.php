@@ -394,6 +394,12 @@ if (!empty($data['pay_immediately'])) {
             $dateChanges = isset($data['order_date'])
                 && Carbon::parse($data['order_date'])->toDateString() !== $order->order_date;
 
+            if ($dateChanges && $order->isOpening()) {
+                throw ValidationException::withMessages([
+                    'order' => __('messages.opening_date_locked'),
+                ]);
+            }
+
             if ($dateChanges && $order->customerReturns()->where('status', CustomerReturn::STATUS_POSTED)->exists()) {
                 throw ValidationException::withMessages([
                     'order' => __('messages.order_has_returns_locked'),

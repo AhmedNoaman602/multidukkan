@@ -54,7 +54,7 @@ class SearchController extends Controller
                 ->orWhere('customer_name_snapshot', 'like', "%{$query}%")
             )
             ->limit(3)
-            ->get(['id', 'invoice_number', 'customer_name_snapshot', 'total']);
+            ->get(['id', 'invoice_number', 'kind', 'customer_name_snapshot', 'total']);
 
         $suppliers = $canViewCostData
             ? Supplier::where('tenant_id', $tenantId)
@@ -83,6 +83,7 @@ class SearchController extends Controller
             'orders'          => $orders->map(fn($o) => [
                 'id'             => $o->id,
                 'invoice_number' => $o->invoice_number,
+                'kind'           => $o->kind,
                 'customer_name'  => $o->customer_name_snapshot,
                 'total'          => $o->total,
             ]),

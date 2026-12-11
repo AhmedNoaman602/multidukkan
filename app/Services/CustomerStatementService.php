@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\LedgerEntry;
+use App\Models\Order;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -48,6 +49,7 @@ class CustomerStatementService
                 'credit' => round(collect($rows)->sum('credit'), 2),
             ],
             'summary' => [
+                'opening'   => $total('opening', 'debit'),
                 'sales'     => $total('sale', 'debit'),
                 'cancelled' => $total('cancel', 'credit'),
                 'returns'   => $total('return', 'credit'),
@@ -86,6 +88,7 @@ class CustomerStatementService
                 'p.method as payment_method',
                 'o.invoice_number',
                 'o.order_date',
+                'o.kind as order_kind',
                 'r.return_number',
             ]);
     }
@@ -129,6 +132,8 @@ class CustomerStatementService
         $method = $entry->payment_method;
 
         return match (true) {
+            $entry->type === 'ORDER_CHARGE' && $entry->order_kind === Order::KIND_OPENING
+                                                                  => "opening:{$entry->reference_id}",
             $entry->type === 'ORDER_CHARGE'                       => "sale:{$entry->reference_id}",
             $entry->type === 'REVERSAL',
             $entry->type === 'CREDIT_APPLY' && $entry->reference_type === 'order'

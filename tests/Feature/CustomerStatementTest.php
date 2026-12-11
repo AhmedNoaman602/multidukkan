@@ -362,6 +362,7 @@ class CustomerStatementTest extends TestCase
         $this->giveBack($sale, 2, 'cash');
 
         $this->assertEquals([
+            'opening'   => 0,
             'sales'     => 600,
             'cancelled' => 100,
             'returns'   => 200,

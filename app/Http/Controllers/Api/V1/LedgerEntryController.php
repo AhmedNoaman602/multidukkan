@@ -112,7 +112,8 @@ public function summary(Customer $customer)
     ->orderByDesc('order_date')
     ->get();
 
-$totalOrdered  = $orders->sum('total');
+$sales         = $orders->reject(fn ($o) => $o->isOpening());
+$totalOrdered  = $sales->sum('total');
 $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->count();
 
 
@@ -141,7 +142,7 @@ $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->cou
         'balance'       => $balance,
         'status'        => $balance > 0 ? 'owes' : ($balance < 0 ? 'credit' : 'settled'),
         'stats' => [
-            'total_orders'  => $orders->count(),
+            'total_orders'  => $sales->count(),
             'unpaid_orders' => $unpaidOrders,
             'total_ordered'   => round($totalOrdered, 2),
         ],
@@ -153,6 +154,7 @@ $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->cou
     return [
         'id'               => $o->id,
         'invoice_number'   => $o->invoice_number,
+        'kind'             => $o->kind,
         'total'            => $total,
         'paid'             => round(min($paid, $total), 2),
         'amount_remaining' => $amountRemaining,
