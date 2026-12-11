@@ -138,7 +138,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 |---|---|
 | **Purpose** | Who buys, at which tier, and whose ledger accumulates debt. |
 | **PK** | `id` · **Tenant** `tenant_id` CASCADE |
-| **Columns** | `name`, `phone`, `email?`, `address?`, `area?`, `code?` (`C-001`, generated), `price_tier?` (`null`/`default`/`a`–`e`), `is_walk_in` (bool), `created_by_store_id?` |
+| **Columns** | `name`, `phone?`, `email?`, `address?`, `area?`, `code?` (`C-001`, generated), `price_tier?` (`null`/`default`/`a`–`e`), `is_walk_in` (bool), `created_by_store_id?` |
 | **Indexes** | `(tenant_id, name)`, `(tenant_id, phone)` |
 | **Lifecycle** | Mutable · **Soft deleted** (`deleted_at`) |
 | **Deletion** | `CustomerObserver::deleting` blocks if any order (incl. trashed), any payment, or a non-zero balance. |

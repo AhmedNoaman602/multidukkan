@@ -125,7 +125,7 @@ class CustomerController extends Controller
             'tenant_id'           => $user->tenant_id,
             'created_by_store_id' => $user->store_id,
             'name'                => $validated['name'],
-            'phone'               => $validated['phone'],
+            'phone'               => $validated['phone'] ?? null,
             'address'             => $validated['address'] ?? null,
             'price_tier'          => $validated['price_tier'] ?? 'default',
             'area'                => $validated['area'] ?? null,
