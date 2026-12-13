@@ -12,6 +12,7 @@ use App\Http\Requests\UpdatePurchaseOrderRequest;
 use App\Http\Resources\PurchaseOrderResource;
 use App\Services\PurchaseOrderService;
 use App\Support\LocalDateRange;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 class PurchaseOrderController extends Controller
@@ -45,18 +46,11 @@ class PurchaseOrderController extends Controller
             $q->whereHas('items', fn ($items) => $items->where('product_id', $productId)))
         ->tap(fn($q) => LocalDateRange::applyCalendarDate($q, $request, 'order_date', LocalDateRange::businessTimezone()));
 
-    $totalSpent = (clone $query)->sum('total');
-
-    $settled = DB::table('supplier_payments')
-        ->whereIn('purchase_order_id', (clone $query)->select('id'))
-        ->whereNull('deleted_at')
-        ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN 0 ELSE amount END), 0) as paid")
-        ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN amount ELSE 0 END), 0) as returned")
-        ->first();
-
-    $paidAmount     = (float) $settled->paid;
-    $returnedAmount = (float) $settled->returned;
-    $unpaidAmount   = max(0, round($totalSpent - $paidAmount - $returnedAmount, 2));
+    $purchases = (clone $query)->purchases();
+    $totals = $this->paymentTotals($purchases);
+    $openingUnpaid = $this->paymentTotals(
+        PurchaseOrder::where('tenant_id', $user->tenant_id)->opening()
+    )['unpaid'];
 
     $purchaseOrders = $query
         ->with('supplier', 'items.product', 'items.warehouse', 'supplierPayments')
@@ -72,14 +66,41 @@ class PurchaseOrderController extends Controller
         ],
         'years' => $years,
         'stats' => [
-            'total_orders'  => $purchaseOrders->total(),
-            'total_spent'   => round($totalSpent, 2),
-            'unpaid_amount' => $unpaidAmount,
-            'paid_amount'   => round($paidAmount, 2),
-            'returned_amount' => round($returnedAmount, 2),
+            'total_orders'    => $purchases->count(),
+            'total_spent'     => $totals['total'],
+            'unpaid_amount'   => $totals['unpaid'],
+            'paid_amount'     => $totals['paid'],
+            'returned_amount' => $totals['returned'],
+            'opening_unpaid'  => $openingUnpaid,
         ],
     ]);
 }
+
+    /**
+     * Total, paid, returned and unpaid of one set of purchase documents. unpaid = total − paid − returned,
+     * so all four must come from the same set.
+     */
+    private function paymentTotals(Builder $purchaseOrders): array
+    {
+        $total = (float) (clone $purchaseOrders)->sum('total');
+
+        $settled = DB::table('supplier_payments')
+            ->whereIn('purchase_order_id', (clone $purchaseOrders)->select('id'))
+            ->whereNull('deleted_at')
+            ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN 0 ELSE amount END), 0) as paid")
+            ->selectRaw("COALESCE(SUM(CASE WHEN method = 'return_offset' THEN amount ELSE 0 END), 0) as returned")
+            ->first();
+
+        $paid     = (float) $settled->paid;
+        $returned = (float) $settled->returned;
+
+        return [
+            'total'    => round($total, 2),
+            'paid'     => round($paid, 2),
+            'returned' => round($returned, 2),
+            'unpaid'   => max(0, round($total - $paid - $returned, 2)),
+        ];
+    }
 
     public function store(StorePurchaseOrderRequest $request)
     {

@@ -74,7 +74,7 @@ class SearchController extends Controller
                     ->orWhere('supplier_name_snapshot', 'like', "%{$query}%")
                 )
                 ->limit(3)
-                ->get(['id', 'invoice_number', 'supplier_name_snapshot', 'total'])
+                ->get(['id', 'invoice_number', 'kind', 'supplier_name_snapshot', 'total'])
             : collect();
 
         return response()->json([
@@ -91,6 +91,7 @@ class SearchController extends Controller
             'purchase_orders' => $purchaseOrders->map(fn($po) => [
                 'id'             => $po->id,
                 'invoice_number' => $po->invoice_number,
+                'kind'           => $po->kind,
                 'supplier_name'  => $po->supplier_name_snapshot,
                 'total'          => $po->total,
             ]),
