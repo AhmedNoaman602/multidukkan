@@ -71,6 +71,7 @@ class DashboardController extends Controller
 
         $recentOrders = Order::where('tenant_id', $tenantId)
             ->tap($storeScope)
+            ->sales()
             ->orderByDesc('id')
             ->limit(5)
             ->with(['payments', 'items.warehouse', 'customer', 'store'])
@@ -79,6 +80,7 @@ class DashboardController extends Controller
 
         $orderStats = Order::where('tenant_id', $tenantId)
             ->tap($storeScope)
+            ->sales()
             ->whereBetween('order_date', [$range['start']->toDateString(), $range['end']->toDateString()])
             ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(CASE WHEN total > 0 THEN total ELSE 0 END), 0) as total')
             ->first();

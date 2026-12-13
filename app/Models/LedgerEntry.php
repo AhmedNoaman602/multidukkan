@@ -44,6 +44,7 @@ class LedgerEntry extends Model
     'PURCHASE_CHARGE',
     'PURCHASE_REVERSAL',
     'SUPPLIER_PAYMENT',
+    'SUPPLIER_OPENING_CREDIT',
 ];
 
     public function tenant()

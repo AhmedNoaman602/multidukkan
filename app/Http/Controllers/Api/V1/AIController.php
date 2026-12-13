@@ -44,6 +44,7 @@ public function insights(): JsonResponse
 
     // Get last 30 days of orders for this tenant
     $orders = \App\Models\Order::where('tenant_id', $user->tenant_id)
+        ->sales()
         ->where('created_at', '>=', now()->subDays(30))
         ->with('items')
         ->get();

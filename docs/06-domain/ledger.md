@@ -20,11 +20,13 @@ Do not mix idioms: customer entries don't use `direction`; supplier math doesn't
 |---|---|---|---|
 | `ORDER_CHARGE` | debit | `chargeOrder` | Customer owes for an order |
 | `PAYMENT` | credit | `applyAmount` | Money (or applied credit) reduced the debt |
-| `CREDIT_APPLY` | credit | `applyCreditOverPayment`, `addCredit` (auto-payment leftover only), `restoreCredit` | Store now owes customer (overpayment / restored on cancel; older rows may be the removed manual credit, D23) |
+| `CREDIT_APPLY` | credit | `applyCreditOverPayment`, `addCredit` (auto-payment leftover only), `restoreCredit`, `openingCredit` | Store now owes customer (overpayment / restored on cancel / credit from the previous program; older rows may be the removed manual credit, D23) |
 | `CREDIT_CONSUMED` | debit | `consumeCredit` | Customer's credit was spent on an order (pairs with a `PAYMENT` of equal amount) |
 | `REVERSAL` | credit | `reverseOrder` | Order cancelled — cash portion of the charge undone |
 | `REFUND` | debit | `issueRefund` | Cash handed back to the customer |
 | `CREDIT_PAYOUT` | debit | `payOutCredit` (cash cancel), `payOutReturn` (cash return) | Customer credit paid out in cash; no `payments` row |
+
+Opening balances (moving in from a previous program) write only existing types: an old debt is an item-less `orders` row (`kind = opening`, `OB-NNN`) charged with `ORDER_CHARGE`; an old credit is one `CREDIT_APPLY` with `reference_type = opening`, `created_at` = the eve of go-live. A customer gets one or the other, and only before any real activity (`OpeningBalanceService`). Suppliers follow the same rule: an old debt is an item-less `purchase_orders` row (`kind = opening`, `POB-NNN`) charged with `PURCHASE_CHARGE`; an old credit is one `SUPPLIER_OPENING_CREDIT` (credit side, `reference_type = opening`, written by `supplierOpeningCredit`), the only opening that needed a new type, because no existing supplier type means "credit with no money moved".
 
 Customer returns write only existing types: `PAYMENT` for each invoice a return pays (with a `return_offset` payment), `CREDIT_APPLY` for the leftover, and `CREDIT_PAYOUT` when that leftover is given back in cash; the last two carry `reference_type = customer_return`. See [returns.md](../07-business-rules/returns.md).
 
@@ -51,7 +53,7 @@ Append-only with exactly two edit paths (`adjustPayment`, `adjustOrderCharge`) �
 
 ## Reference columns
 
-`reference_type` + `reference_id` point at the causing record. **Known inconsistency**: values mix conventions — `'order'`, `'payment'`, `'manual'`, `'supplier_payment'` (strings) vs `PurchaseOrder::class` (FQCN). The `reference()` morphTo only resolves FQCN entries. Standardize when next touched; until then, query by the string each writer actually used.
+`reference_type` + `reference_id` point at the causing record. **Known inconsistency**: values mix conventions — `'order'`, `'payment'`, `'manual'`, `'opening'`, `'supplier_payment'` (strings) vs `PurchaseOrder::class` (FQCN). The `reference()` morphTo only resolves FQCN entries. Standardize when next touched; until then, query by the string each writer actually used.
 
 ---
 **Related documents**: [Financial Calculations](../07-business-rules/financial-calculations.md), [Payments & Credit](payments-and-credit.md), ADRs [003](../01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md)/[004](../01-architecture/decisions/ADR-004-stored-order-total.md)/[006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md).

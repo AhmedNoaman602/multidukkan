@@ -10,10 +10,18 @@ class PurchaseOrder extends Model
 {
     use HasFactory , SoftDeletes, ScopedToTenant;
 
+    public const KIND_PURCHASE = 'purchase';
+    public const KIND_OPENING = 'opening';
+
+    protected $attributes = [
+        'kind' => self::KIND_PURCHASE,
+    ];
+
     protected $fillable = [
         'invoice_number',
         'tenant_id',
         'supplier_id',
+        'kind',
         'supplier_name_snapshot',
         'total',
         'order_date',
@@ -38,6 +46,21 @@ class PurchaseOrder extends Model
     public function supplierReturns()
     {
         return $this->hasMany(SupplierReturn::class);
+    }
+
+    public function isOpening(): bool
+    {
+        return $this->kind === self::KIND_OPENING;
+    }
+
+    public function scopePurchases($query)
+    {
+        return $query->where('purchase_orders.kind', self::KIND_PURCHASE);
+    }
+
+    public function scopeOpening($query)
+    {
+        return $query->where('purchase_orders.kind', self::KIND_OPENING);
     }
 
     public function scopeWhereUnpaid($query)

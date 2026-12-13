@@ -37,7 +37,7 @@ class PurchaseOrderService
         $last = PurchaseOrder::withTrashed()
             ->where('tenant_id', $tenantId)
             ->whereBetween('created_at', [$yearStart, $yearEnd])
-            ->whereNotNull('invoice_number')
+            ->where('invoice_number', 'like', "{$year}-%")
             ->orderByDesc('id')
             ->value('invoice_number');
 

@@ -23,6 +23,7 @@ class PurchaseOrderResource extends JsonResource
     return [
         'id'             => $this->id,
         'invoice_number' => $this->invoice_number,
+        'kind'           => $this->kind,
         'tenant_id'      => $this->tenant_id,
         'supplier_id'    => $this->supplier_id,
         'supplier_name'  => $this->supplier_name_snapshot ?? $this->supplier?->name ?? __('messages.deleted_supplier'),

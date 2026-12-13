@@ -11,11 +11,20 @@ class Order extends Model
 {
     /** @use HasFactory<\Database\Factories\OrderFactory> */
     use HasFactory , SoftDeletes, ScopedToTenant;
+
+    public const KIND_SALE = 'sale';
+    public const KIND_OPENING = 'opening';
+
+    protected $attributes = [
+        'kind' => self::KIND_SALE,
+    ];
+
     protected $fillable = [
         'invoice_number',
         'tenant_id',
         'store_id',
         'customer_id',
+        'kind',
         'customer_name_snapshot',
         'created_by',
         'notes',
@@ -47,6 +56,21 @@ class Order extends Model
     public function customerReturns()
     {
         return $this->hasMany(CustomerReturn::class);
+    }
+
+    public function isOpening(): bool
+    {
+        return $this->kind === self::KIND_OPENING;
+    }
+
+    public function scopeSales($query)
+    {
+        return $query->where('orders.kind', self::KIND_SALE);
+    }
+
+    public function scopeOpening($query)
+    {
+        return $query->where('orders.kind', self::KIND_OPENING);
     }
 
     public function scopeWithActiveReturnFlag($query)

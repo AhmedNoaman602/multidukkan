@@ -60,7 +60,13 @@ class OrderController extends Controller
     ->tap(fn($q) => LocalDateRange::applyCalendarDate($q, $request, 'order_date', LocalDateRange::businessTimezone()));
 
 
-    $totals = $this->ledger->orderPaymentTotals(clone $query);
+    $sales = (clone $query)->sales();
+    $totals = $this->ledger->orderPaymentTotals(clone $sales);
+    $openingUnpaid = $this->ledger->orderPaymentTotals(
+        Order::where('tenant_id', $user->tenant_id)
+            ->when($user->store_id, fn ($q) => $q->where('store_id', $user->store_id))
+            ->opening()
+    )['unpaid'];
 
     $orders = $query->with('items.warehouse', 'payments', 'customer', 'store')
         ->withActiveReturnFlag()
@@ -77,10 +83,11 @@ class OrderController extends Controller
         'months' => $months,
         'years' => $years,
         'stats' => [
-            'total_orders'  => $orders->total(),
-            'total_revenue' => $totals['total'],
-            'unpaid_amount' => $totals['unpaid'],
-            'paid_amount'   => $totals['paid'],
+            'total_orders'   => $sales->count(),
+            'total_revenue'  => $totals['total'],
+            'unpaid_amount'  => $totals['unpaid'],
+            'paid_amount'    => $totals['paid'],
+            'opening_unpaid' => $openingUnpaid,
         ],
     ]);
 }
