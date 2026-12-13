@@ -119,6 +119,29 @@ class OpeningBalanceService
         }
     }
 
+    /**
+     * Credit the shop had with a supplier in the previous program: one credit entry, no document.
+     * Same checks as the opening debt; the next purchase spends it like any other credit.
+     */
+    public function openSupplierCredit(Supplier $supplier, float $amount, string $date, User $user): LedgerEntry
+    {
+        $this->assertPositive($amount);
+
+        return DB::transaction(function () use ($supplier, $amount, $date, $user) {
+            $supplier = Supplier::withoutGlobalScopes()->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+
+            $this->assertSupplierCanOpen($supplier);
+
+            return $this->ledger->supplierOpeningCredit([
+                'tenant_id'   => $supplier->tenant_id,
+                'supplier_id' => $supplier->id,
+                'user_id'     => $user->id,
+                'amount'      => round($amount, 2),
+                'dated_at'    => LocalDateRange::startOfDay($date, LocalDateRange::businessTimezone()),
+            ]);
+        });
+    }
+
     private function openSupplierAttempt(Supplier $supplier, float $amount, string $date, User $user): PurchaseOrder
     {
         return DB::transaction(function () use ($supplier, $amount, $date, $user) {
@@ -203,7 +226,10 @@ class OpeningBalanceService
         $purchases = PurchaseOrder::withoutGlobalScopes()->where('supplier_id', $supplier->id);
         $entries   = LedgerEntry::withoutGlobalScopes()->where('supplier_id', $supplier->id);
 
-        if ((clone $purchases)->opening()->whereNull('deleted_at')->exists()) {
+        $hasOpening = (clone $purchases)->opening()->whereNull('deleted_at')->exists()
+            || (clone $entries)->where('reference_type', 'opening')->exists();
+
+        if ($hasOpening) {
             throw ValidationException::withMessages(['supplier' => __('messages.opening_supplier_already_exists')]);
         }
 

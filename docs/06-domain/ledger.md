@@ -26,7 +26,7 @@ Do not mix idioms: customer entries don't use `direction`; supplier math doesn't
 | `REFUND` | debit | `issueRefund` | Cash handed back to the customer |
 | `CREDIT_PAYOUT` | debit | `payOutCredit` (cash cancel), `payOutReturn` (cash return) | Customer credit paid out in cash; no `payments` row |
 
-Opening balances (moving in from a previous program) write only existing types: an old debt is an item-less `orders` row (`kind = opening`, `OB-NNN`) charged with `ORDER_CHARGE`; an old credit is one `CREDIT_APPLY` with `reference_type = opening`, `created_at` = the eve of go-live. A customer gets one or the other, and only before any real activity (`OpeningBalanceService`).
+Opening balances (moving in from a previous program) write only existing types: an old debt is an item-less `orders` row (`kind = opening`, `OB-NNN`) charged with `ORDER_CHARGE`; an old credit is one `CREDIT_APPLY` with `reference_type = opening`, `created_at` = the eve of go-live. A customer gets one or the other, and only before any real activity (`OpeningBalanceService`). Suppliers follow the same rule: an old debt is an item-less `purchase_orders` row (`kind = opening`, `POB-NNN`) charged with `PURCHASE_CHARGE`; an old credit is one `SUPPLIER_OPENING_CREDIT` (credit side, `reference_type = opening`, written by `supplierOpeningCredit`), the only opening that needed a new type, because no existing supplier type means "credit with no money moved".
 
 Customer returns write only existing types: `PAYMENT` for each invoice a return pays (with a `return_offset` payment), `CREDIT_APPLY` for the leftover, and `CREDIT_PAYOUT` when that leftover is given back in cash; the last two carry `reference_type = customer_return`. See [returns.md](../07-business-rules/returns.md).
 

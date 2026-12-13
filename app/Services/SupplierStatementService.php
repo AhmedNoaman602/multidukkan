@@ -51,7 +51,8 @@ class SupplierStatementService
                 'credit' => round(collect($rows)->sum('credit'), 2),
             ],
             'summary' => [
-                'opening'   => $total('opening', 'debit'),
+                'opening'        => $total('opening', 'debit'),
+                'opening_credit' => $total('opening', 'credit'),
                 'purchases' => $total('purchase', 'debit'),
                 'cancelled' => $total('cancel', 'credit'),
                 'returns'   => $total('return', 'credit'),
@@ -165,6 +166,7 @@ class SupplierStatementService
             $entry->type === 'PURCHASE_CHARGE' && $entry->purchase_kind === PurchaseOrder::KIND_OPENING
                                                                        => "opening:{$entry->reference_id}",
             $entry->type === 'PURCHASE_CHARGE'                         => "purchase:{$entry->reference_id}",
+            $entry->type === 'SUPPLIER_OPENING_CREDIT'                 => "opening:entry-{$entry->id}",
             $entry->type === 'PURCHASE_REVERSAL'                       => "cancel:{$entry->reference_id}",
             $entry->type === 'SUPPLIER_CREDIT_CONSUMED',
             $entry->type === 'SUPPLIER_PAYMENT' && $fromCredit         => "credit_used:{$entry->reference_id}",

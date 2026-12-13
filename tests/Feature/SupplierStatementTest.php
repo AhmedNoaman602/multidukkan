@@ -239,7 +239,7 @@ class SupplierStatementTest extends TestCase
         $this->assertEquals(['date' => '2026-12-01', 'kind' => 'purchase', 'document' => $po->invoice_number, 'method' => null, 'debit' => 500, 'credit' => 0, 'amount' => null], $this->row($statement, 0));
         $this->assertEquals(['date' => '2026-12-02', 'kind' => 'payment', 'document' => $po->invoice_number, 'method' => 'cash', 'debit' => 0, 'credit' => 200, 'amount' => null], $this->row($statement, 1));
         $this->assertEquals(['date' => '2026-12-03', 'kind' => 'payment_cancelled', 'document' => $po->invoice_number, 'method' => 'cash', 'debit' => 200, 'credit' => 0, 'amount' => null], $this->row($statement, 2));
-        $this->assertEquals(['opening' => 0, 'purchases' => 500, 'cancelled' => 0, 'returns' => 0, 'paid' => 0, 'received' => 0], $statement['summary']);
+        $this->assertEquals(['opening' => 0, 'opening_credit' => 0, 'purchases' => 500, 'cancelled' => 0, 'returns' => 0, 'paid' => 0, 'received' => 0], $statement['summary']);
         $this->assertEquals(500, $statement['closing']);
         $this->assertAddsUp($statement);
     }
@@ -309,7 +309,7 @@ class SupplierStatementTest extends TestCase
 
         $this->assertSame(['purchase', 'payment', 'return', 'refund'], array_column($statement['rows'], 'kind'));
         $this->assertEquals(['date' => '2026-12-04', 'kind' => 'refund', 'document' => $return->return_number, 'method' => 'cash', 'debit' => 100, 'credit' => 0, 'amount' => null], $this->row($statement, 3));
-        $this->assertEquals(['opening' => 0, 'purchases' => 500, 'cancelled' => 0, 'returns' => 100, 'paid' => 500, 'received' => 100], $statement['summary']);
+        $this->assertEquals(['opening' => 0, 'opening_credit' => 0, 'purchases' => 500, 'cancelled' => 0, 'returns' => 100, 'paid' => 500, 'received' => 100], $statement['summary']);
         $this->assertEquals(0, $statement['closing']);
         $this->assertAddsUp($statement);
     }

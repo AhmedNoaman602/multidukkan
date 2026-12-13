@@ -114,7 +114,7 @@ class SupplierStatementEndpointTest extends TestCase
             ->assertJsonPath('data.rows.1.credit', '200.00')
             ->assertJsonPath('data.totals', ['debit' => '500.00', 'credit' => '200.00'])
             ->assertJsonPath('data.summary', [
-                'opening' => '0.00', 'purchases' => '500.00', 'cancelled' => '0.00', 'returns' => '0.00', 'paid' => '200.00', 'received' => '0.00',
+                'opening' => '0.00', 'opening_credit' => '0.00', 'purchases' => '500.00', 'cancelled' => '0.00', 'returns' => '0.00', 'paid' => '200.00', 'received' => '0.00',
             ])
             ->assertJsonPath('data.closing', '300.00');
     }
