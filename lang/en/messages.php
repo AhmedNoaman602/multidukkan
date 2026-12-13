@@ -172,5 +172,7 @@ return [
     'opening_already_exists' => 'This customer already has an opening balance. Cancel it first to replace it.',
     'opening_after_activity' => 'This customer already has invoices or payments, so an opening balance can no longer be added.',
     'opening_invalid_store' => 'The selected store does not belong to this shop.',
+    'opening_supplier_already_exists' => 'This supplier already has an opening balance. Cancel it first to replace it.',
+    'opening_supplier_after_activity' => 'This supplier already has purchases or payments, so an opening balance can no longer be added.',
     'opening_date_locked' => 'The date of an opening balance cannot be changed.',
 ];

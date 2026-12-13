@@ -5,9 +5,12 @@ namespace App\Services;
 use App\Models\Customer;
 use App\Models\LedgerEntry;
 use App\Models\Order;
+use App\Models\PurchaseOrder;
 use App\Models\Store;
+use App\Models\Supplier;
 use App\Models\User;
 use App\Support\LocalDateRange;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,6 +19,7 @@ class OpeningBalanceService
 {
     private const MAX_NUMBER_RETRIES = 3;
     private const CUSTOMER_PREFIX = 'OB-';
+    private const SUPPLIER_PREFIX = 'POB-';
 
     public function __construct(private LedgerService $ledger)
     {
@@ -97,11 +101,65 @@ class OpeningBalanceService
         });
     }
 
-    private function assertValidInput(Customer $customer, int $storeId, float $amount): void
+    /**
+     * Brings what the shop owed a supplier in the previous program in as one item-less opening purchase.
+     */
+    public function openSupplier(Supplier $supplier, float $amount, string $date, User $user): PurchaseOrder
+    {
+        $this->assertPositive($amount);
+
+        for ($attempt = 1; $attempt <= self::MAX_NUMBER_RETRIES; $attempt++) {
+            try {
+                return $this->openSupplierAttempt($supplier, $amount, $date, $user);
+            } catch (QueryException $e) {
+                if (! $this->isDuplicatePurchaseNumber($e) || $attempt === self::MAX_NUMBER_RETRIES) {
+                    throw $e;
+                }
+            }
+        }
+    }
+
+    private function openSupplierAttempt(Supplier $supplier, float $amount, string $date, User $user): PurchaseOrder
+    {
+        return DB::transaction(function () use ($supplier, $amount, $date, $user) {
+            $supplier = Supplier::withoutGlobalScopes()->whereKey($supplier->id)->lockForUpdate()->firstOrFail();
+
+            $this->assertSupplierCanOpen($supplier);
+
+            $purchaseOrder = PurchaseOrder::create([
+                'tenant_id'              => $supplier->tenant_id,
+                'supplier_id'            => $supplier->id,
+                'kind'                   => PurchaseOrder::KIND_OPENING,
+                'supplier_name_snapshot' => $supplier->name,
+                'notes'                  => 'Opening balance',
+                'total'                  => round($amount, 2),
+                'invoice_number'         => $this->nextSupplierNumber($supplier->tenant_id),
+                'order_date'             => $date,
+            ]);
+
+            $this->ledger->purchaseCharge([
+                'tenant_id'         => $supplier->tenant_id,
+                'supplier_id'       => $supplier->id,
+                'purchase_order_id' => $purchaseOrder->id,
+                'invoice_number'    => $purchaseOrder->invoice_number,
+                'total'             => $purchaseOrder->total,
+                'user_id'           => $user->id,
+            ]);
+
+            return $purchaseOrder;
+        });
+    }
+
+    private function assertPositive(float $amount): void
     {
         if ($amount <= 0) {
             throw ValidationException::withMessages(['amount' => __('messages.opening_amount_positive')]);
         }
+    }
+
+    private function assertValidInput(Customer $customer, int $storeId, float $amount): void
+    {
+        $this->assertPositive($amount);
 
         if (! Store::where('tenant_id', $customer->tenant_id)->whereKey($storeId)->exists()) {
             throw ValidationException::withMessages(['store_id' => __('messages.opening_invalid_store')]);
@@ -137,21 +195,59 @@ class OpeningBalanceService
         }
     }
 
+    /**
+     * Same rule as customers: one opening per supplier, and only before any purchase or payment.
+     */
+    private function assertSupplierCanOpen(Supplier $supplier): void
+    {
+        $purchases = PurchaseOrder::withoutGlobalScopes()->where('supplier_id', $supplier->id);
+        $entries   = LedgerEntry::withoutGlobalScopes()->where('supplier_id', $supplier->id);
+
+        if ((clone $purchases)->opening()->whereNull('deleted_at')->exists()) {
+            throw ValidationException::withMessages(['supplier' => __('messages.opening_supplier_already_exists')]);
+        }
+
+        $hasActivity = (clone $purchases)->purchases()->exists()
+            || (clone $entries)
+                ->whereNot(fn ($q) => $q->where('reference_type', PurchaseOrder::class)->whereIn('reference_id', (clone $purchases)->opening()->select('id')))
+                ->exists();
+
+        if ($hasActivity) {
+            throw ValidationException::withMessages(['supplier' => __('messages.opening_supplier_after_activity')]);
+        }
+    }
+
     private function nextNumber(int $tenantId): string
     {
-        $last = Order::withoutGlobalScopes()
+        return $this->nextOpeningNumber(Order::withoutGlobalScopes(), $tenantId, self::CUSTOMER_PREFIX);
+    }
+
+    private function nextSupplierNumber(int $tenantId): string
+    {
+        return $this->nextOpeningNumber(PurchaseOrder::withoutGlobalScopes(), $tenantId, self::SUPPLIER_PREFIX);
+    }
+
+    private function nextOpeningNumber(Builder $query, int $tenantId, string $prefix): string
+    {
+        $last = $query
             ->where('tenant_id', $tenantId)
-            ->where('invoice_number', 'like', self::CUSTOMER_PREFIX.'%')
+            ->where('invoice_number', 'like', $prefix.'%')
             ->pluck('invoice_number')
-            ->map(fn (string $number) => (int) substr($number, strlen(self::CUSTOMER_PREFIX)))
+            ->map(fn (string $number) => (int) substr($number, strlen($prefix)))
             ->max() ?? 0;
 
-        return self::CUSTOMER_PREFIX.str_pad((string) ($last + 1), 3, '0', STR_PAD_LEFT);
+        return $prefix.str_pad((string) ($last + 1), 3, '0', STR_PAD_LEFT);
     }
 
     private function isDuplicateInvoiceNumber(QueryException $e): bool
     {
         return $e->getCode() === '23000'
             && str_contains($e->getMessage(), 'orders_tenant_id_invoice_number_unique');
+    }
+
+    private function isDuplicatePurchaseNumber(QueryException $e): bool
+    {
+        return $e->getCode() === '23000'
+            && str_contains($e->getMessage(), 'purchase_orders_tenant_id_invoice_number_unique');
     }
 }
