@@ -18,6 +18,7 @@ class SupplierLookupResource extends JsonResource
             'code'  => $this->code,
             'name'  => $this->name,
             'phone' => $this->phone,
+            'area'  => $this->area,
         ];
     }
 }

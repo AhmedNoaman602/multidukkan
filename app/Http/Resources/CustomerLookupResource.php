@@ -18,6 +18,7 @@ class CustomerLookupResource extends JsonResource
             'code'       => $this->code,
             'name'       => $this->name,
             'phone'      => $this->phone,
+            'area'       => $this->area,
             'price_tier' => $this->price_tier,
         ];
     }

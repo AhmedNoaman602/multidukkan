@@ -80,11 +80,12 @@ class CustomerController extends Controller
                 ->where('name', 'like', "%{$search}%")
                 ->orWhere('phone', 'like', "%{$search}%")
                 ->orWhere('code', 'like', "%{$search}%")
+                ->orWhere('area', 'like', "%{$search}%")
             ))
             ->orderByRaw("CASE WHEN code LIKE 'C-%' THEN 0 ELSE 1 END ASC")
             ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC")
             ->orderBy('id')
-            ->paginate(20, ['id', 'code', 'name', 'phone', 'price_tier']);
+            ->paginate(20, ['id', 'code', 'name', 'phone', 'area', 'price_tier']);
 
         return response()->json([
             'data' => CustomerLookupResource::collection($customers)->resolve(),

@@ -35,9 +35,10 @@ class SearchController extends Controller
                 ->where('name', 'like', "%{$query}%")
                 ->orWhere('phone', 'like', "%{$query}%")
                 ->orWhere('code', 'like', "%{$query}%")
+                ->orWhere('area', 'like', "%{$query}%")
             )
             ->limit(3)
-            ->get(['id', 'name', 'phone', 'code']);
+            ->get(['id', 'name', 'phone', 'code', 'area']);
 
         $products = Product::where('tenant_id', $tenantId)
             ->where(fn($q) => $q
@@ -62,9 +63,10 @@ class SearchController extends Controller
                     ->where('name', 'like', "%{$query}%")
                     ->orWhere('phone', 'like', "%{$query}%")
                     ->orWhere('code', 'like', "%{$query}%")
+                    ->orWhere('area', 'like', "%{$query}%")
                 )
                 ->limit(3)
-                ->get(['id', 'name', 'phone', 'code'])
+                ->get(['id', 'name', 'phone', 'code', 'area'])
             : collect();
 
         $purchaseOrders = $canViewCostData

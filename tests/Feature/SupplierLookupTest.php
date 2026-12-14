@@ -58,13 +58,13 @@ class SupplierLookupTest extends TestCase
             ->assertJsonPath('data.0.code', 'S-22');
     }
 
-    public function test_search_matches_the_name_phone_or_code(): void
+    public function test_search_matches_the_name_phone_code_or_area(): void
     {
         $supplier = Supplier::factory()->create([
-            'tenant_id' => $this->tenant->id, 'code' => 'S-9', 'name' => 'Nile Hardware', 'phone' => '01233334444',
+            'tenant_id' => $this->tenant->id, 'code' => 'S-9', 'name' => 'Nile Hardware', 'phone' => '01233334444', 'area' => 'Maadi',
         ]);
 
-        foreach (['nile', '3333444', 's-9'] as $search) {
+        foreach (['nile', '3333444', 's-9', 'maad'] as $search) {
             $this->actingAs($this->admin)->getJson('/api/suppliers/lookup?search=' . $search)
                 ->assertOk()
                 ->assertJsonPath('data.0.id', $supplier->id);
@@ -94,7 +94,7 @@ class SupplierLookupTest extends TestCase
 
         $row = $this->actingAs($this->admin)->getJson('/api/suppliers/lookup')->assertOk()->json('data.0');
 
-        $this->assertSame(['id', 'code', 'name', 'phone'], array_keys($row));
+        $this->assertSame(['id', 'code', 'name', 'phone', 'area'], array_keys($row));
     }
 
     public function test_another_tenants_suppliers_are_never_returned(): void

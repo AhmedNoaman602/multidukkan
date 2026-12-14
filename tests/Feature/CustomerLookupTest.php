@@ -58,13 +58,13 @@ class CustomerLookupTest extends TestCase
             ->assertJsonPath('data.0.code', 'C-20');
     }
 
-    public function test_search_matches_the_name_phone_or_code(): void
+    public function test_search_matches_the_name_phone_code_or_area(): void
     {
         $customer = Customer::factory()->create([
-            'tenant_id' => $this->tenant->id, 'code' => 'C-7', 'name' => 'Hassan Ali', 'phone' => '01055554444',
+            'tenant_id' => $this->tenant->id, 'code' => 'C-7', 'name' => 'Hassan Ali', 'phone' => '01055554444', 'area' => 'Maadi',
         ]);
 
-        foreach (['hassan', '5555444', 'c-7'] as $search) {
+        foreach (['hassan', '5555444', 'c-7', 'maad'] as $search) {
             $this->actingAs($this->admin)->getJson('/api/customers/lookup?search=' . $search)
                 ->assertOk()
                 ->assertJsonPath('data.0.id', $customer->id);
@@ -95,7 +95,7 @@ class CustomerLookupTest extends TestCase
 
         $row = $this->actingAs($this->admin)->getJson('/api/customers/lookup')->assertOk()->json('data.0');
 
-        $this->assertSame(['id', 'code', 'name', 'phone', 'price_tier'], array_keys($row));
+        $this->assertSame(['id', 'code', 'name', 'phone', 'area', 'price_tier'], array_keys($row));
     }
 
     public function test_other_tenants_and_the_walk_in_customer_are_never_returned(): void

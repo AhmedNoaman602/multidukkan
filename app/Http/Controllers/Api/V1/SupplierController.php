@@ -31,11 +31,12 @@ class SupplierController extends Controller
     $user = auth()->user();
 
     $query = Supplier::where('tenant_id', $user->tenant_id)
-        ->when($request->search, function ($q) use ($request) {
-            $q->where('name', 'like', "%$request->search%")
-              ->orWhere('phone', 'like', "%$request->search%")
-              ->orWhere('code', 'like', "%$request->search%");
-        })
+        ->when($request->search, fn ($q) => $q->where(fn ($q) => $q
+            ->where('name', 'like', "%$request->search%")
+            ->orWhere('phone', 'like', "%$request->search%")
+            ->orWhere('code', 'like', "%$request->search%")
+            ->orWhere('area', 'like', "%$request->search%")
+        ))
         ->orderByRaw("CASE WHEN code LIKE 'S-%' THEN 0 ELSE 1 END ASC")
         ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC");
 
@@ -81,11 +82,12 @@ class SupplierController extends Controller
                 ->where('name', 'like', "%{$search}%")
                 ->orWhere('phone', 'like', "%{$search}%")
                 ->orWhere('code', 'like', "%{$search}%")
+                ->orWhere('area', 'like', "%{$search}%")
             ))
             ->orderByRaw("CASE WHEN code LIKE 'S-%' THEN 0 ELSE 1 END ASC")
             ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC")
             ->orderBy('id')
-            ->paginate(20, ['id', 'code', 'name', 'phone']);
+            ->paginate(20, ['id', 'code', 'name', 'phone', 'area']);
 
         return response()->json([
             'data' => SupplierLookupResource::collection($suppliers)->resolve(),
@@ -100,17 +102,18 @@ class SupplierController extends Controller
     public function store(StoreSupplierRequest $request)
     {
         $this->authorize('create', Supplier::class);
-        $user = auth()->user();
+        $user      = auth()->user();
+        $validated = $request->validated();
 
         $supplier = Supplier::create([
             'tenant_id' => $user->tenant_id,
-            'code'      => $request->code ?? $this->generateSupplierCode($user->tenant_id),
-            'name'      => $request->name,
-            'phone'     => $request->phone,
-            'email'     => $request->email,
-            'address'   => $request->address,
-            'area'      => $request->area,
-            'notes'     => $request->notes,
+            'code'      => $validated['code'] ?? $this->generateSupplierCode($user->tenant_id),
+            'name'      => $validated['name'],
+            'phone'     => $validated['phone'] ?? null,
+            'email'     => $validated['email'] ?? null,
+            'address'   => $validated['address'] ?? null,
+            'area'      => $validated['area'] ?? null,
+            'notes'     => $validated['notes'] ?? null,
         ]);
 
         return (new SupplierResource($supplier))
