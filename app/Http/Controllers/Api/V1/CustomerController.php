@@ -38,6 +38,7 @@ class CustomerController extends Controller
                   ->orWhere('area', 'like', "%{$request->search}%");
             })
         )
+        ->orderBySearchMatch($request->search)
         ->orderByRaw("CASE WHEN code LIKE 'C-%' THEN 0 ELSE 1 END ASC")
         ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC");
 
@@ -82,6 +83,7 @@ class CustomerController extends Controller
                 ->orWhere('code', 'like', "%{$search}%")
                 ->orWhere('area', 'like', "%{$search}%")
             ))
+            ->orderBySearchMatch($search)
             ->orderByRaw("CASE WHEN code LIKE 'C-%' THEN 0 ELSE 1 END ASC")
             ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC")
             ->orderBy('id')
