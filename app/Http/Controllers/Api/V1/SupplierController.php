@@ -102,17 +102,18 @@ class SupplierController extends Controller
     public function store(StoreSupplierRequest $request)
     {
         $this->authorize('create', Supplier::class);
-        $user = auth()->user();
+        $user      = auth()->user();
+        $validated = $request->validated();
 
         $supplier = Supplier::create([
             'tenant_id' => $user->tenant_id,
-            'code'      => $request->code ?? $this->generateSupplierCode($user->tenant_id),
-            'name'      => $request->name,
-            'phone'     => $request->phone,
-            'email'     => $request->email,
-            'address'   => $request->address,
-            'area'      => $request->area,
-            'notes'     => $request->notes,
+            'code'      => $validated['code'] ?? $this->generateSupplierCode($user->tenant_id),
+            'name'      => $validated['name'],
+            'phone'     => $validated['phone'] ?? null,
+            'email'     => $validated['email'] ?? null,
+            'address'   => $validated['address'] ?? null,
+            'area'      => $validated['area'] ?? null,
+            'notes'     => $validated['notes'] ?? null,
         ]);
 
         return (new SupplierResource($supplier))
