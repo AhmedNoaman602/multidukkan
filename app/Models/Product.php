@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\OrdersBySearchMatch;
 use App\Models\Concerns\ScopedToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 class Product extends Model
 {
     /** @use HasFactory<\Database\Factories\ProductFactory> */
-    use HasFactory, ScopedToTenant;
+    use HasFactory, ScopedToTenant, OrdersBySearchMatch;
     protected $fillable = [
         'tenant_id',
         'name',

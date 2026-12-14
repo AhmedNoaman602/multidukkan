@@ -37,6 +37,8 @@ class SearchController extends Controller
                 ->orWhere('code', 'like', "%{$query}%")
                 ->orWhere('area', 'like', "%{$query}%")
             )
+            ->orderBySearchMatch($query)
+            ->orderBy('id')
             ->limit(3)
             ->get(['id', 'name', 'phone', 'code', 'area']);
 
@@ -45,6 +47,8 @@ class SearchController extends Controller
                 ->where('name', 'like', "%{$query}%")
                 ->orWhere('sku', 'like', "%{$query}%")
             )
+            ->orderBySearchMatch($query)
+            ->orderBy('name')
             ->limit(3)
             ->get(['id', 'name', 'sku', 'price']);
 
@@ -65,6 +69,8 @@ class SearchController extends Controller
                     ->orWhere('code', 'like', "%{$query}%")
                     ->orWhere('area', 'like', "%{$query}%")
                 )
+                ->orderBySearchMatch($query)
+                ->orderBy('id')
                 ->limit(3)
                 ->get(['id', 'name', 'phone', 'code', 'area'])
             : collect();

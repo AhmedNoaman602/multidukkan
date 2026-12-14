@@ -37,6 +37,7 @@ class SupplierController extends Controller
             ->orWhere('code', 'like', "%$request->search%")
             ->orWhere('area', 'like', "%$request->search%")
         ))
+        ->orderBySearchMatch($request->search)
         ->orderByRaw("CASE WHEN code LIKE 'S-%' THEN 0 ELSE 1 END ASC")
         ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC");
 
@@ -84,6 +85,7 @@ class SupplierController extends Controller
                 ->orWhere('code', 'like', "%{$search}%")
                 ->orWhere('area', 'like', "%{$search}%")
             ))
+            ->orderBySearchMatch($search)
             ->orderByRaw("CASE WHEN code LIKE 'S-%' THEN 0 ELSE 1 END ASC")
             ->orderByRaw("CAST(SUBSTRING(code, 3) AS UNSIGNED) ASC")
             ->orderBy('id')

@@ -27,10 +27,11 @@ class ProductController extends Controller
     $user = auth()->user();
 
     $query = Product::where('tenant_id', $user->tenant_id)
-        ->when($request->search, function ($q) use ($request) {
-            $q->where('name', 'like', "%$request->search%")
-              ->orWhere('sku', 'like', "%$request->search%");
-        })
+        ->when($request->search, fn ($q) => $q->where(fn ($q) => $q
+            ->where('name', 'like', "%$request->search%")
+            ->orWhere('sku', 'like', "%$request->search%")
+        ))
+        ->orderBySearchMatch($request->search)
         ->orderBy('name', 'asc')
         ->with('inventories.warehouse');
 
