@@ -31,7 +31,7 @@ class StoreSupplierPaymentRequest extends FormRequest
             'supplier_id' => ['required', 'integer', new BelongsToTenant(Supplier::class, $tenantId)],
             'purchase_order_id' => ['nullable', 'integer', new BelongsToTenant(PurchaseOrder::class, $tenantId)],
             'amount' => ['required', 'numeric', 'min:0.01', 'max:99999999.99', 'decimal:0,2'],
-            'method' => ['required', 'in:cash,bank_transfer,check'],
+            'method' => ['required', 'in:cash,bank_transfer,instapay,vodafone_cash,orange_cash,check'],
             'paid_at' => ['nullable', 'date'],
         ];
     }
