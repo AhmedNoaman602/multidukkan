@@ -21,6 +21,7 @@ class ProductResource extends JsonResource
         'tenant_id'         => $this->tenant_id,
         'name'              => $this->name,
         'sku'               => $this->sku,
+        'description'       => $this->description,
         'cost_price'        => $this->when($showsCost, fn () => $this->cost_price),
         'price'             => $this->price,
         'price_a'           => $this->price_a,

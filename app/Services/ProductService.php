@@ -22,6 +22,7 @@ class ProductService
             $product = Product::create([
                 'tenant_id'          => $tenantId,
                 'name'               => $data['name'],
+                'description'        => $data['description'] ?? null,
                 'sku'                => $data['sku'],
                 'price'              => $data['price'],
                 'price_a'            => $data['price_a'] ?? null,
