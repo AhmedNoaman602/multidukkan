@@ -11,38 +11,10 @@ class AIController extends Controller
 {
     public function __construct(protected AIService $ai) {}
 
-//     public function describeProduct(Request $request): JsonResponse
-// {
-//     $validated = $request->validate([
-//         'name'  => 'required|string',
-//         'price' => 'required|numeric|min:0',
-//     ]);
-// try{
-//  $description = $this->ai->generateDescription(
-//         productName: $validated['name'],
-//         price:       (float) $validated['price'],
-//     );
-// }catch (\RuntimeException $e) {
-//     return response()->json(['message' => $e->getMessage()], 503);
-// }
-   
-
-//     if (empty($description['ar']) && empty($description['en'])) {
-//         return response()->json(['message' => 'Failed to generate description'], 500);
-//     }
-
-//     return response()->json([
-//         'ar' => $description['ar'],
-//         'en' => $description['en'],
-//     ]);
-
-// }
-
 public function insights(): JsonResponse
 {
     $user = auth()->user();
 
-    // Get last 30 days of orders for this tenant
     $orders = \App\Models\Order::where('tenant_id', $user->tenant_id)
         ->sales()
         ->where('created_at', '>=', now()->subDays(30))
@@ -56,7 +28,6 @@ public function insights(): JsonResponse
         ]);
 }
 
-    // Build sales summary
     $productSales = [];
     foreach ($orders as $order) {
         foreach ($order->items as $item) {
@@ -90,8 +61,6 @@ try {
 
 return response()->json($insights);
 }
-
-// INSIGHTS
 
 public function chat(Request $request): JsonResponse
 {

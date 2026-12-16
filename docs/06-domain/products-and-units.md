@@ -26,7 +26,7 @@ The `units` table (`UnitController`) is a tenant-defined list of unit names for 
 
 ## Other columns
 
-`sku`, `description` + `description_ar`/`description_en` (bilingual, AI-generated via `POST /ai/describe-product`).
+`sku`, `description`. The `description_ar`/`description_en` columns are unused: they were filled by an AI description endpoint that has been removed.
 
 **Initial stock** is entered **per location** through `stocks[]` (`warehouse_id`, `quantity`, `unit_type`, `threshold`): `ProductService::syncStocks` converts with `factorFor()` and sets each location's absolute amount via `InventoryService::setStock`, which logs the difference. The same path handles product edits. `products.opening_quantity` was dropped (Part 5) and sending it returns 422.
 

@@ -11,7 +11,7 @@ use App\Models\Product;
 
 /**
  * Service class for interacting with AI models using the Prism library.
- * Handles generating text completions, product descriptions, business insights, and interactive chat.
+ * Handles generating text completions, business insights, and interactive chat.
  */
 class AIService
 {
@@ -30,10 +30,8 @@ class AIService
      */
     public function __construct()
     {
-        // Set Groq as the default AI provider
         $this->provider = Provider::Groq;
         
-        // Set the default LLM model
         $this->model = 'openai/gpt-oss-120b';
     }
 
@@ -49,7 +47,6 @@ class AIService
     public function generate(string $systemPrompt, string $userMessage, int $maxTokens = 500)
     {
         try {
-            // Call the Prism API using the defined provider, model, prompt, and messages
             $response = Prism::text()
                 ->using($this->provider, $this->model)
                 ->withSystemPrompt($systemPrompt)
@@ -61,7 +58,6 @@ class AIService
 
             return $this->stripThinking($response->text);
         } catch (\Exception $e) {
-            // Log the error for internal tracking and throw a user-friendly exception
             Log::error('AI Service Error: ' . $e->getMessage());
             throw new \RuntimeException(__('messages.ai_unavailable'));
         }
@@ -78,61 +74,6 @@ class AIService
     }
 
     /**
-     * Generates a 1-2 sentence bilingual (Arabic and English) product description.
-     *
-     * @param string $productName The name of the product.
-     * @param float $price The price of the product.
-     * @return array An array containing 'ar' (Arabic) and 'en' (English) descriptions.
-     */
-//     public function generateDescription(string $productName, float $price): array
-//     {
-//         // Define system guidelines to enforce JSON structure only
-//         $systemPrompt = 'You are writing product descriptions for a construction tools and hardware shop.
-// The product is a tool, not food. Write a professional, practical description. The "ar" field must be
-// written entirely in natural Arabic — translate the product name itself into Arabic too, never leave
-// English words inside the Arabic description. Respond with valid JSON only. No explanation, no markdown,
-// no code blocks. Use exactly this structure: {"ar": "Arabic description", "en": "English description"}';
-
-//         // Provide the product details for the generation task
-//         $userMessage = "Write a 1-2 sentence product description for:
-// Product: {$productName}
-// Price: {$price} EGP
-
-// The \"ar\" description must be fully in Arabic, including the product name translated — do not keep
-// \"{$productName}\" in Latin script inside the Arabic text.
-
-// JSON only: {\"ar\": \"...\", \"en\": \"...\"}";
-
-//         // Send the request to the AI model
-//         $raw = $this->generate($systemPrompt, $userMessage, 300);
-
-//         // Strip markdown code blocks (e.g., ```json ... ```) from the response if present
-//         $cleaned = preg_replace('/^```json\s*|\s*```$/s', '', trim($raw));
-
-//         // Attempt to decode the response as JSON
-//         $decoded = json_decode($cleaned, true);
-//         if (json_last_error() === JSON_ERROR_NONE) {
-//             $ar = trim($decoded['ar'] ?? $decoded['AR'] ?? '');
-//             $en = trim($decoded['en'] ?? $decoded['EN'] ?? '');
-//             if ($ar || $en) {
-//                 return ['ar' => $ar, 'en' => $en];
-//             }
-//         }
-
-//         // Fallback parsing: check if the model used regex-like "AR: ... EN: ..." format
-//         if (preg_match('/AR:\s*(.+?)(?=\s*EN:)/s', $raw, $arMatch) &&
-//             preg_match('/EN:\s*(.+?)$/s', $raw, $enMatch)) {
-//             return [
-//                 'ar' => trim($arMatch[1]),
-//                 'en' => trim($enMatch[1]),
-//             ];
-//         }
-
-//         // Final fallback: return the raw response as English description
-//         return ['ar' => '', 'en' => trim($raw)];
-//     }
-
-    /**
      * Analyzes sales data for the last 30 days and generates insights.
      * Produces three categories of analysis: Opportunity, Urgent warning, and Trend.
      *
@@ -142,13 +83,10 @@ class AIService
      */
     public function generateInsights(array $salesData, string $tenantName = 'صاحب المتجر'): array
     {
-        // Set the business analyst system persona
         $systemPrompt = 'أنت محلل أعمال متخصص في تجارة أدوات البناء والأدوات اليدوية في مصر. حلل بيانات المبيعات الفعلية فقط. أجب بـ JSON فقط بدون أي نص إضافي أو markdown. ' . __('messages.ai_reply_language');
 
-        // Encode the sales data to send as context
         $summary = json_encode($salesData, JSON_UNESCAPED_UNICODE);
 
-        // Build the prompt containing the sales data and expected structure
         $userMessage = "بيانات مبيعات متجر {$tenantName} خلال آخر 30 يوم:
 
 {$summary}
@@ -169,20 +107,16 @@ class AIService
   }
 }";
 
-        // Call the AI generator with a slightly larger token limit
         $raw = $this->generate($systemPrompt, $userMessage, 2000);
 
-        // Strip markdown code blocks if the AI model outputted them
         $cleaned = preg_replace('/^```json\s*|\s*```$/s', '', trim($raw));
 
-        // Decode JSON and verify structure
         $decoded = json_decode($cleaned, true);
 
         if (json_last_error() === JSON_ERROR_NONE && isset($decoded['opportunity'], $decoded['urgent'], $decoded['trend'])) {
             return $decoded;
         }
 
-        // Fallback structure in case of invalid or unstructured response
         return [
             'opportunity' => ['title' => __('messages.ai_insights_fallback_title'), 'body' => $raw],
             'urgent'      => ['title' => '', 'body' => ''],
@@ -201,32 +135,27 @@ class AIService
      */
     public function chat(string $message, array $history, int $tenantId): string
     {
-        // Retrieve products with inventory details for this specific tenant
         $products = Product::where('tenant_id', $tenantId)
             ->with('inventories')
             ->get();
 
-        // Filter out products where current quantity is less than or equal to the minimum threshold
         $lowStockProducts = $products->filter(function ($product) {
             return $product->inventories->some(
                 fn($inv) => $inv->quantity <= $inv->threshold
             );
         });
 
-        // Format the low-stock inventory details for the prompt context
         $lowStockText = $lowStockProducts->isEmpty()
             ? 'لا توجد منتجات منخفضة المخزون حالياً.'
             : $lowStockProducts->map(function ($product) {
                 return "- {$product->name}: {$product->inventories->sum('quantity')} وحدة";
             })->join("\n");
 
-        // Format the entire catalog with prices and stock levels
         $catalog = $products->map(function ($product) {
             $totalStock = $product->inventories->sum('quantity');
             return "- {$product->name}: {$totalStock} وحدة (الحد الأدنى: {$product->inventories->min('threshold')}) — السعر: {$product->price} جنيه";  
         })->join("\n");
             
-        // Instruct the AI to act as a store assistant with direct access to catalog context
         $systemPrompt = "أنت مساعد ذكي داخل نظام MultiDukkan لإدارة متجر أدوات. الشخص الذي يكلمك هو صاحب المتجر أو أحد موظفيه وهو يستخدم النظام، وليس زبوناً، فلا تخاطبه كزبون. أجب فقط عن أسئلة المخزون والأسعار: كم المتاح من منتج، وأين يقل المخزون، وكم سعره. لا تقدم نصائح عن إعادة الطلب أو الشراء من الموردين أو البيع أو العروض أو التسويق، ولا تقترح أي إجراء. إذا سُئلت عن شيء آخر فقل باختصار إنك تجيب فقط عن المخزون والأسعار حالياً. لا تكرر كلامه أو تعيد صياغة سؤاله، اذهب مباشرة للإجابة. كن مختصراً. اكتب نصاً عادياً بدون أي تنسيق markdown مثل ** أو #. " . __('messages.ai_reply_language') . "
 
 المنتجات المتاحة حالياً:
@@ -235,18 +164,15 @@ class AIService
 المنتجات المنخفضة المخزون:
 {$lowStockText}";
 
-        // Map conversational history into Prism message value objects
         $messages = collect($history)
             ->map(fn($msg) => $msg['role'] === 'user'
                 ? new UserMessage($msg['content'])
                 : new AssistantMessage($msg['content'])
             )->all();
 
-        // Add the current user message to the conversation array
         $messages[] = new UserMessage($message);
 
         try {
-            // Request the chatbot response using Prism
             $response = Prism::text()
                 ->using($this->provider, $this->model)
                 ->withSystemPrompt($systemPrompt)
@@ -262,7 +188,6 @@ class AIService
 
             return $reply;
         } catch (\Exception $e) {
-            // Log the error and raise an exception
             Log::error('AI Chat Error: ' . $e->getMessage());
             throw new \RuntimeException(__('messages.ai_unavailable'));
         }
