@@ -37,6 +37,7 @@ class StoreProductRequest extends FormRequest
         $tenantId = Auth::user()->tenant_id;
         return [
             'name'      => 'required|string|max:255',
+            'description' => 'nullable|string|max:1000',
             'sku' => [
                  'required',
                  'string',

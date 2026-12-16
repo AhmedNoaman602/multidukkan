@@ -99,6 +99,7 @@ class ProductController extends Controller
             'unit'    => $request->unit ?? $product->unit,
             'secondary_unit' => $request->secondary_unit,
             'conversion_factor' => $request->conversion_factor,
+            'description' => $request->description,
         ]);
 
         if ($request->has('supplier_ids')) {

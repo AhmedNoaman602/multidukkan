@@ -14,11 +14,15 @@ class ProductService
         DB::transaction(fn () => $product->delete());
     }
 
+    /**
+     * Opening stock is set per location; there is no product-level opening quantity.
+     */
     public function createProduct(array $data , int $tenantId, int $userId) : Product {
         return DB::transaction(function() use($data, $tenantId, $userId){
             $product = Product::create([
                 'tenant_id'          => $tenantId,
                 'name'               => $data['name'],
+                'description'        => $data['description'] ?? null,
                 'sku'                => $data['sku'],
                 'price'              => $data['price'],
                 'price_a'            => $data['price_a'] ?? null,
@@ -34,7 +38,6 @@ class ProductService
 
             $product->syncSuppliers($data['supplier_ids'] ?? []);
 
-            // Initial stock is per location; there is no product-level opening quantity.
             $this->syncStocks($product, $data['stocks'] ?? [], $tenantId, $userId, __('messages.stock_note_product_created'));
 
             return $product;

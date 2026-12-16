@@ -287,19 +287,16 @@ class LedgerService
      */
     public function getBalance(int $tenantId, int $customerId) : float
     {
-        // Sum all entries that increase the customer's outstanding balance (debited from customer, e.g. charges, refunds).
         $debits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->whereIn('type', self::CUSTOMER_DEBIT_TYPES)
             ->sum('amount');
 
-        // Sum all entries that decrease the customer's outstanding balance (credited to customer, e.g. payments, reversals).
         $credits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->whereIn('type', self::CUSTOMER_CREDIT_TYPES)
             ->sum('amount');
 
-        // Return the net balance rounded to 2 decimal places.
         return round($debits - $credits, 2);
     }
 
@@ -427,21 +424,18 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
      */
     public function getSupplierBalance(int $tenantId, int $supplierId): float
     {
-        // Sum all debits (charges and increases to what is owed to or by the supplier).
         $debits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('entity_type', 'supplier')
             ->where('entity_id', $supplierId)
             ->where('direction', 'debit')
             ->sum('amount');
 
-        // Sum all credits (payments and reductions to what is owed to or by the supplier).
         $credits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('entity_type', 'supplier')
             ->where('entity_id', $supplierId)
             ->where('direction', 'credit')
             ->sum('amount');
 
-        // Return the net supplier balance rounded to 2 decimal places.
         return round($debits - $credits, 2);
     }
 
@@ -479,7 +473,6 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     {
         $query = LedgerEntry::where('tenant_id', $tenantId);
 
-        // Filter by supplier if supplier ID is provided, otherwise filter by customer.
         if ($supplierId) {
             $query->where('entity_type', 'supplier')
                   ->where('entity_id', $supplierId);
@@ -487,7 +480,6 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
             $query->where('customer_id', $customerId);
         }
 
-        // Return the sorted list of ledger columns.
         return $query->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get(['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
@@ -864,16 +856,18 @@ public function restoreCredit(array $data): LedgerEntry
      * Process a cash refund for a customer.
      * Eagerly validates that the refund amount does not exceed the total paid amount (either for a specific payment or across the whole order),
      * updates the payment records with the refunded amount, and creates a ledger refund entry.
+     *
+     * Locks: customer (L0) → order → payments, the same order as cancel and payments.
+     * A cancelled invoice is refused on the locked order row, so a refund that passed
+     * validation while a cancel was running fails once the cancel commits. Payments are
+     * locked before refunded_amount is read, so two refunds can't both use a stale value.
      */
     public function issueRefund(array $data): LedgerEntry
     {
         return DB::transaction(function() use ($data){
 
-        // L0: same order as cancel and payments (customer → order → payments).
         Customer::where('tenant_id', $data['tenant_id'])->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
 
-        // A cancelled invoice already settled its money. Checked on the locked order row, so a
-        // refund that passed validation while a cancel was running is refused once it commits.
         $byPayment = !empty($data['payment_id_target']);
         $orderId   = $byPayment
             ? Payment::whereKey($data['payment_id_target'])->value('order_id')
@@ -886,10 +880,6 @@ public function restoreCredit(array $data): LedgerEntry
         }
 
         if (!empty($data['payment_id_target'])) {
-            // Case 1: Refund from a specific target payment.
-            // lockForUpdate() so a concurrent refund on this same payment blocks until
-            // this transaction commits, then re-reads the current refunded_amount instead
-            // of racing against a stale value.
             $payment = Payment::lockForUpdate()->findOrFail($data['payment_id_target']);
             if (! $payment->counts_as_cash) {
                 throw ValidationException::withMessages([
@@ -898,22 +888,17 @@ public function restoreCredit(array $data): LedgerEntry
             }
             $available = $this->refundableForPayment($payment);
 
-            // Validate that we aren't refunding more than what was paid on this specific payment.
             if ($data['amount'] > $available) {
                 throw ValidationException::withMessages([
                     'amount' => __('messages.refund_exceeds_payment', ['available' => $available])
                 ]);
             }
-            // Increment the payment's refunded counter.
             $payment->increment('refunded_amount', $data['amount']);
 
             $refType = 'payment';
             $refId   = $payment->id;
 
         } elseif(!empty($data['order_id']))  {
-            // Case 2: Refund from an entire order.
-            // Lock every candidate payment up front and derive the total from that same
-            // locked set, so the availability check and the writes below see identical data.
             $payments = Payment::where('order_id', $data['order_id'])
                 ->cashOnly()
                 ->orderBy('id', 'asc')
@@ -922,14 +907,12 @@ public function restoreCredit(array $data): LedgerEntry
 
             $totalPaid = round($payments->sum(fn ($p) => $this->refundableForPayment($p)), 2);
 
-            // Validate that the refund request doesn't exceed the total amount paid on the order.
             if ($data['amount'] > $totalPaid) {
                 throw ValidationException::withMessages([
                     'amount' => __('messages.refund_exceeds_total_paid', ['total' => $totalPaid]),
                 ]);
             }
 
-            // Distribute the refund amount across the locked payments (FIFO order).
             $remaining = $data['amount'];
 
             foreach ($payments as $payment) {
@@ -937,7 +920,6 @@ public function restoreCredit(array $data): LedgerEntry
                 $available = $this->refundableForPayment($payment);
                 if ($available <= 0) continue;
                 
-                // Deduct from this payment up to its available paid amount.
                 $toRefund = min($available, $remaining);
                 $payment->increment('refunded_amount', $toRefund);
                 $remaining -= $toRefund;
@@ -946,13 +928,11 @@ public function restoreCredit(array $data): LedgerEntry
             $refType = 'order';
             $refId   = $data['order_id'];
         } else {
-            // Throw exception if neither target payment nor order is provided.
             throw ValidationException::withMessages([
                 'order_id' => __('messages.refund_select_order_or_payment'),
             ]);
         }
 
-        // Create the REFUND type ledger entry.
         return LedgerEntry::create([
             'tenant_id'      => $data['tenant_id'],
             'customer_id'    => $data['customer_id'],
@@ -1042,6 +1022,9 @@ public function restoreCredit(array $data): LedgerEntry
     /**
      * Adjust a payment amount and method.
      * Validates that the payment hasn't already been refunded, updates the payment record, and modifies the ledger payment amount.
+     *
+     * The cancelled-invoice check runs after the payment lock, which a running cancel also
+     * holds, so it sees a cancel that just committed.
      */
     public function adjustPayment(Payment $payment, float $newAmount, string $newMethod): void
     {
@@ -1049,8 +1032,6 @@ public function restoreCredit(array $data): LedgerEntry
          Customer::where('tenant_id', $payment->tenant_id)->whereKey($payment->customer_id)->lockForUpdate()->firstOrFail();
          $payment = Payment::lockForUpdate()->findOrFail($payment->id);
 
-        // A cancelled invoice settled its money when it was cancelled. Read after the payment
-        // lock, which a running cancel also holds, so it sees a cancel that just committed.
         if ($payment->order?->trashed()) {
             throw ValidationException::withMessages([
                 'payment' => __('messages.payment_order_cancelled'),
@@ -1062,31 +1043,26 @@ public function restoreCredit(array $data): LedgerEntry
                 'payment' => __('messages.payment_not_adjustable')
             ]);
         }
-        // Block adjustment if the payment has already been refunded.
         if ($payment->refunded_amount > 0) {
             throw ValidationException::withMessages([
                 'amount' => __('messages.cannot_edit_refunded_payment')
             ]);
         }
 
-        // Calculate other payments on this order.
         $otherPaymentsTotal = Payment::where('order_id', $payment->order_id)
             ->where('id', '!=', $payment->id)
             ->sum(DB::raw('amount - COALESCE(refunded_amount, 0)'));
 
-        // Block setting new amount below already refunded amounts on this specific payment.
         if ($newAmount <= $payment->refunded_amount) {
             throw ValidationException::withMessages([
                 'amount' => __('messages.amount_below_refunded')
             ]);
         }
- // Update the payment ledger entry to match the new payment amount.
         LedgerEntry::where('reference_type', 'payment')
             ->where('reference_id', $payment->id)
             ->where('type', 'PAYMENT')
             ->update(['amount' => $newAmount]);
 
-        // Update the payment record details.
         $payment->update([
             'amount' => $newAmount,
             'method' => $newMethod,

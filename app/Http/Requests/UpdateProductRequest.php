@@ -30,6 +30,7 @@ class UpdateProductRequest extends FormRequest
 
         return [
             'name'               => ['required', 'string', 'max:255'],
+            'description'        => ['nullable', 'string', 'max:1000'],
             'sku'                => ['required', 'string', Rule::unique('products')->where('tenant_id', $tenantId)->ignore($productId)],
             'price'              => ['required', 'numeric', 'min:0', 'max:99999999.9999', 'decimal:0,4'],
             'cost_price'         => [Rule::requiredIf(fn () => $this->route('product')->cost_price !== null), 'nullable', 'numeric', 'min:0', 'max:99999999.9999', 'decimal:0,4'],

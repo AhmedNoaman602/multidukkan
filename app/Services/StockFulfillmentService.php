@@ -24,6 +24,9 @@ class StockFulfillmentService
      * Locks stock rows, then product rows (ascending id), before writing anything that
      * references the products (D31/P4).
      *
+     * Storage only refills the shelf, fullest location first, lowest id on ties. A line
+     * recorded at a storage location (older data) is served from that location alone.
+     *
      * @param array<int, int> $baseNeeds product_id => base units the sale takes from $location
      * @return array<int, ?string> product_id => cost_price read under the product lock (null = unknown)
      */
@@ -32,8 +35,6 @@ class StockFulfillmentService
         ksort($baseNeeds);
         $productIds = array_keys($baseNeeds);
 
-        // Storage only refills the shelf. A line recorded at a storage location (older data)
-        // is served from that location alone.
         $sources = $location->isShelf()
             ? Warehouse::where('tenant_id', $order->tenant_id)
                 ->where('store_id', $location->store_id)
@@ -65,7 +66,6 @@ class StockFulfillmentService
                 continue;
             }
 
-            // Highest stock first; lowest warehouse id breaks ties.
             $candidates = $productRows
                 ->filter(fn ($row) => $sources->has($row->warehouse_id) && $row->quantity > 0)
                 ->sort(fn ($a, $b) => [(int) $b->quantity, $a->warehouse_id] <=> [(int) $a->quantity, $b->warehouse_id]);

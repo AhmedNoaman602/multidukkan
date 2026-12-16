@@ -28,12 +28,13 @@ class PaymentService
      */
     public function __construct(protected LedgerService $ledger) {}
 
-    //extracting a private distributeAmount method that both use
-
+    /**
+     * What is left to collect is orders.total (ADR-004) minus payments net of refunds,
+     * read after the order lock so it includes a payment that just committed.
+     * The walk-in account never holds credit, so it can't pay more than is owed.
+     */
     public function processDirectPayment(array $data , User $user) : Payment
     {
-        // Wrap the entire direct payment flow in a database transaction to guarantee data integrity.
-        // If any step fails, all db updates (payment record, ledger entries, FIFO distribution) will roll back.
         return DB::transaction(function () use ($data , $user) {
             $idempotency = $this->reserveIdempotencyKey($user, 'payment.direct', $data);
             if ($idempotency?->payment_ids !== null) {
@@ -44,28 +45,20 @@ class PaymentService
 
             $order = Order::lockForUpdate()->findOrFail($data['order_id']);
 
-            // orders.total is the authoritative charge amount (ADR-004) — the sum of
-            // payments already made towards it (excluding refunded amounts) is what's left to collect.
-            // Freshly queried (not eager-loaded before the lock) so it reflects any payment
-            // committed by a transaction we were just blocked behind.
             $orderTotal = $order->total;
             $totalAlreadyPaid = round(
                 Payment::where('order_id', $order->id)->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
                 2
             );
 
-            // If the order has already been fully paid off, reject any new direct payment attempts.
             if($totalAlreadyPaid >= $orderTotal){
                 throw ValidationException::withMessages([
                     'amount' => __('messages.order_already_fully_paid'),
                 ]);
             }
 
-            // Calculate how much is left to pay on the order, how much of the new payment applies to it,
-            // and determine if the customer paid an excess amount that exceeds the remaining balance.
             $remaining     = max(0, $orderTotal - $totalAlreadyPaid);
 
-            // The shared walk-in account never holds credit, so its payments can't exceed what is owed.
             if ($customer->is_walk_in && round((float) $data['amount'], 2) > round($remaining, 2)) {
                 throw ValidationException::withMessages([
                     'amount' => __('messages.walk_in_overpayment', ['remaining' => number_format($remaining, 2, '.', '')]),
@@ -75,7 +68,6 @@ class PaymentService
             $appliedAmount = min($data['amount'], $remaining);
             $excess        = max(0, round($data['amount'] - $remaining, 2));
 
-            // Create a payment record for the portion of the payment that is applied to the current order.
             $payment = Payment::create([
                 'tenant_id'   => $user->tenant_id,
                 'order_id'    => $data['order_id'],
@@ -88,7 +80,6 @@ class PaymentService
                 'paid_at'     => now(),
             ]);
 
-            // Register this payment amount in the customer's ledger as applied to this order.
             $this->ledger->applyAmount([
                 'tenant_id'   => $user->tenant_id,
                 'order_id' =>    $payment->order_id,
@@ -100,9 +91,7 @@ class PaymentService
                 'user_id'     => $user->id,
             ]);
 
-            // If there is excess money left over, try to distribute it to other unpaid orders.
             if ($excess > 0) {
-                // Apply excess to older unpaid orders using First-In-First-Out (FIFO) logic.
                 $leftover = $this->applyFifo(
                     excess: $excess,
                     customerId: $data['customer_id'],
@@ -112,8 +101,6 @@ class PaymentService
                     paymentReference: $data['payment_reference'] ?? null,
                 );
 
-                // If there is still money left over after trying to pay off all other unpaid orders,
-                // record the remaining leftover amount as credit in the ledger.
                 if ($leftover > 0) {
                     $this->ledger->applyCreditOverPayment([
                         'tenant_id'      => $user->tenant_id,
@@ -136,7 +123,6 @@ class PaymentService
 
     public function processAutoPayment(array $data, User $user): array
     {
-        // Wrap the auto-payment flow in a transaction to make sure all created payments are saved together.
         return DB::transaction(function () use ($data, $user) {
             $idempotency = $this->reserveIdempotencyKey($user, 'payment.auto', $data);
             if ($idempotency?->payment_ids !== null) {
@@ -164,7 +150,6 @@ class PaymentService
                     'paid_at'     => now(),
                 ]);
 
-                // Register this payment allocation in the ledger.
                 $this->ledger->applyAmount([
                     'tenant_id'   => $user->tenant_id,
                     'order_id'    => $order->id,
@@ -187,7 +172,6 @@ class PaymentService
                 ]);
             }
 
-            // If we still have funds left over after paying all outstanding orders, save it as a general credit in the ledger.
             if ($remaining > 0) {
                 $storeId = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
                 $this->ledger->addCredit([
@@ -267,7 +251,6 @@ class PaymentService
                 'paid_at'     => now(),
             ]);
 
-            // Register this payment in the customer's ledger.
             $this->ledger->applyAmount([
                 'tenant_id'      => $user->tenant_id,
                 'order_id'       => $unpaidOrder->id,
