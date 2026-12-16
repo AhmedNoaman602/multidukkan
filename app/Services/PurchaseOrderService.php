@@ -77,6 +77,10 @@ class PurchaseOrderService
             && str_contains($e->getMessage(), 'purchase_orders_tenant_id_invoice_number_unique');
     }
 
+    /**
+     * Locks every stock row of these products, then the products, both in id order, before
+     * any line is written (D31/P4). Stock and cost are re-read from the locked rows.
+     */
     private function createPurchaseOrderAttempt(array $data): PurchaseOrder
     {
         return DB::transaction(function () use ($data) {
@@ -137,8 +141,6 @@ class PurchaseOrderService
                 ->unique()
                 ->values();
 
-            // D31/P4: every stock row of these products, then the products, both in id order,
-            // before any line is written. Stock and cost are re-read from the locked rows.
             $stockMap = $this->inventory->lockAllRowsOf($productIds->all())
                 ->groupBy('product_id')
                 ->map(fn ($rows) => $rows->sum('quantity'));

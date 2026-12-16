@@ -18,6 +18,9 @@ class StockTransferService
     /**
      * A manual transfer between two locations of the same store. Completed immediately:
      * the MVP has no request/approval step, so only users allowed to approve can create one.
+     *
+     * Stock rows of both locations are locked in id order before any line is written
+     * (D31/P4), and stock moves in product order, so two transfers lock rows in the same sequence.
      */
     public function transfer(array $data, User $user): StockTransfer
     {
@@ -49,7 +52,6 @@ class StockTransferService
                 ->get()
                 ->keyBy('id');
 
-            // D31/P4: stock rows of both locations in id order before any line references a product.
             $this->inventory->lockRows($products->keys()->all(), [$from->id, $to->id]);
 
             $transfer = StockTransfer::create([
@@ -82,7 +84,6 @@ class StockTransferService
                 ]);
             }
 
-            // Move stock in product order, so two multi-line transfers lock rows in the same sequence.
             foreach (collect($items)->sortBy('product_id') as $item) {
                 $this->inventory->transferStock(
                     $item->product_id,

@@ -14,13 +14,16 @@ use Illuminate\Support\Facades\DB;
 
 class InventoryService
 {
+   /**
+    * Checks stock first to give a clear 422, instead of the SQL error an unsigned
+    * quantity would throw below zero.
+    */
    public function deductStock(int $productId, int $warehouseId, int $quantity, ?int $referenceId = null, ?string $referenceType = null, ?int $userId = null, ?string $batchId = null, ?string $type = null): void{
         $inventory = Inventory::where('warehouse_id', $warehouseId)
             ->where('product_id', $productId)
             ->lockForUpdate()
             ->firstOrFail();
 
-        // A clear 422 instead of the SQL error an unsigned quantity would throw below zero.
         if ($inventory->quantity < $quantity) {
             $this->failInsufficientStock($productId, $warehouseId, $inventory->quantity);
         }
@@ -159,7 +162,11 @@ class InventoryService
         });
     }
 
-    /** @param Collection<int, array{base_quantity: int, unit_cost: string|float|null}> $lines */
+    /**
+     * With no current average (legacy unknown cost), only an empty product takes the known cost.
+     *
+     * @param Collection<int, array{base_quantity: int, unit_cost: string|float|null}> $lines
+     */
     private function averageAfterRestore(?string $currentCost, int $stock, Collection $lines): ?string
     {
         $known        = $lines->filter(fn ($l) => $l['unit_cost'] !== null);
@@ -168,7 +175,6 @@ class InventoryService
         $unknownQty   = $lines->sum(fn ($l) => $l['base_quantity']) - $knownQty;
 
         if ($currentCost === null) {
-            // No average to blend into (legacy unknown cost): only an empty product takes the known cost.
             return $stock === 0 && $knownQty > 0
                 ? number_format($knownValue / $knownQty, Money::PRICE_SCALE, '.', '')
                 : null;

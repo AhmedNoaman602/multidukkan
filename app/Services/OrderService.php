@@ -49,14 +49,12 @@ class OrderService
             ?? throw ValidationException::withMessages(['store' => __('messages.store_has_no_shelf')]);
     }
 
+    /**
+     * The year is the shop's year (Alexandria time), not UTC: a sale at 02:30 on 1 January
+     * belongs to the new year.
+     */
     private function generateInvoiceNumber(int $tenantId): string
     {
-        // Invoice numbering is business-calendar logic: the year on the invoice is the
-        // shop's year. Resolved in UTC, a sale rung up at 02:30 Cairo on 1 January
-        // would be numbered against the year that had already ended.
-        //
-        // The lookup below matches on the invoice_number prefix rather than a date
-        // column, so it follows this year automatically — no range needed here.
         $year = now(LocalDateRange::businessTimezone())->year;
 
         $last = Order::withTrashed()
@@ -75,6 +73,10 @@ class OrderService
 
     private const STAFF_MAX_DISCOUNT_PERCENT = 10;
 
+    /**
+     * The unique (tenant_id, invoice_number) index rejects a duplicate number;
+     * the sale is then retried with a fresh one.
+     */
     public function createOrder(array $data): Order
     {
         $user = auth()->user();
@@ -89,8 +91,6 @@ class OrderService
             ->whereKey($data['customer_id'])
             ->value('is_walk_in');
 
-        // Unique index on (tenant_id, invoice_number) guards against a collision;
-        // retry with a freshly generated number if one ever happens.
         $lastException = null;
 
         for ($attempt = 1; $attempt <= self::MAX_INVOICE_RETRIES; $attempt++) {
@@ -114,16 +114,19 @@ class OrderService
             && str_contains($e->getMessage(), 'orders_tenant_id_invoice_number_unique');
     }
 
+    /**
+     * - One batch id groups every stock row of this sale into one activity-feed event.
+     * - Stock is needed per product, not per line: 1 box + 5 pcs is one need of 17.
+     * - fulfill() locks stock, then products, before any line is written (D31/P4);
+     *   each line keeps the cost per base unit read under that lock (D33).
+     * - The walk-in account never spends credit, so its invoices stay cancellable in cash.
+     * - manual_total replaces the discount; the two never apply together.
+     */
     private function createOrderAttempt(array $data, bool $customerIsWalkIn): Order
     {
-        // We wrap the entire process in a database transaction to ensure that all database operations
-        // (saving the order, deducting stock, updating ledger, applying credit) either succeed completely or roll back together.
         return DB::transaction(function () use ($data, $customerIsWalkIn) {
-            // Retrieve the currently authenticated user who is placing the order.
             $user = auth()->user();
 
-            // Groups every inventory_transaction row this order creation produces so the
-            // activity feed can show one "sale" event instead of one row per line item.
             $batchId = (string) Str::uuid();
 
             $customer = Customer::where('tenant_id', $user->tenant_id)
@@ -142,19 +145,15 @@ class OrderService
             $storeId = $user->store_id ?? $data['store_id'];
             $shelf = $this->shelfOf($user->tenant_id, $storeId);
 
-            // --- ITEM PREPARATION & PRICE CALCULATION ---
-            // Normalize every line once: base-unit stock quantity + tier price.
             $validatedItems = [];
             $baseNeeds = [];
             foreach ($data['items'] as $itemData) {
                 $product = $products[$itemData['product_id']];
                 $unitType = $itemData['unit_type'] ?? 'base';
 
-                // Resolve the unit once; the item keeps this factor for every later edit or reversal.
                 $conversionFactor = $product->factorFor($unitType);
                 $stockQuantity = $itemData['quantity'] * $conversionFactor;
 
-                // Select the product price based on the customer's price tier configuration.
                 $price = match ($customer->price_tier) {
                     'a' => $product->price_a ?? $product->price,
                     'b' => $product->price_b ?? $product->price,
@@ -164,12 +163,10 @@ class OrderService
                     default => $product->price,
                 };
 
-                // Calculate the final unit price, adjusting it if using a secondary unit and conversion factor.
                 $unitPrice = isset($itemData['unit_price']) && $itemData['unit_price'] !== null
                 ? (float) $itemData['unit_price']
                 : $price * $conversionFactor;
 
-                // Temporarily store the validated data of the item to be processed after the order record is created.
                 $validatedItems[] = [
                     'product' => $product,
                     'stockQty' => $stockQuantity,
@@ -180,12 +177,9 @@ class OrderService
                     'unitPrice' => $unitPrice,
                 ];
 
-                // Stock is needed per product, not per line: 1 box + 5 pcs is one need of 17.
                 $baseNeeds[$product->id] = ($baseNeeds[$product->id] ?? 0) + $stockQuantity;
             }
 
-            // --- ORDER CREATION BLOCK ---
-            // Create the main Order record with tenant, store, customer, creator, and generated invoice number details.
             $order = Order::create([
                 'tenant_id' => $user->tenant_id,
                 'store_id' => $storeId,
@@ -200,7 +194,6 @@ class OrderService
 
             $mergedItems = [];
 foreach ($validatedItems as $v) {
-    // Only merges truly identical rows: same product, unit, conversion factor and unit price
     $key = $v['product']->id . '_' . $v['unitType'] . '_' . $v['conversionFactor'] . '_' . $this->priceKey($v['unitPrice']);
 
     if (isset($mergedItems[$key])) {
@@ -211,10 +204,6 @@ foreach ($validatedItems as $v) {
     }
 }
 
-            // --- STOCK, THEN ORDER ITEMS ---
-            // fulfill() locks stock, then products, before anything references them (D31/P4),
-            // refills the shelf from storage if needed and deducts the sale. Lines are inserted
-            // afterwards, each with the cost per base unit read under that lock (D33).
             $costs = $this->fulfillment->fulfill($order, $shelf, $baseNeeds, $user, $batchId);
 
             $totalAmount = 0;
@@ -233,18 +222,12 @@ foreach ($validatedItems as $v) {
 
                 $totalAmount += ($orderItem->unit_price * $orderItem->quantity);
             }
-            // Rounded to the price scale so a percent discount is calculated on an exact subtotal.
             $totalAmount = round($totalAmount, Money::PRICE_SCALE);
 
-            // --- LEDGER & CREDIT CHARGING BLOCK ---
-            // Check the customer's current balance before processing this order.
-            // A negative balance indicates the customer has an active credit line available.
-            // The shared walk-in account never spends credit, so its invoices stay cancellable in cash.
              $creditAvailable = $customer->is_walk_in
                  ? 0
                  : max(0, -$this->ledger->getBalance($order->tenant_id, $order->customer_id));
 
-            // manual_total and discount are mutually exclusive: an override replaces the discount.
             $manualTotal = isset($data['manual_total']) ? round((float) $data['manual_total'], 2) : null;
 
             if ($manualTotal !== null) {
@@ -255,16 +238,12 @@ foreach ($validatedItems as $v) {
                 $chargeAmount = Money::total($totalAmount - $discount);
             }
 
-            // Update the order with its final total cost. The discount column carries the
-            // resolved monetary amount — the subtotal is only known once items are priced,
-            // so the create above could not clamp it or convert a percentage.
             $order->update([
                 'discount'     => $discount,
                 'manual_total' => $manualTotal,
                 'total'        => $chargeAmount,
             ]);
 
-            // Post a charge entry to the customer's ledger for this order.
             $this->ledger->chargeOrder([
                 'tenant_id' => $order->tenant_id,
                 'customer_id' => $order->customer_id,
@@ -430,6 +409,7 @@ if (!empty($data['pay_immediately'])) {
      *
      * Locks: customer (L0) → order → payments → stock rows → products. The customer lock is
      * the first statement, so every read after it sees what the previous holder committed.
+     * A line with an unknown sale cost goes back at today's average (D27).
      */
     public function cancelOrder(Order $order, User $user, ?string $settlement = null): void
     {
@@ -508,9 +488,6 @@ if (!empty($data['pay_immediately'])) {
                 ]);
             }
 
-            // P2: each line goes back at its own sale cost (unit_cost_at_sale); stock rows and
-            // products are locked together in id order by restoreAtCost (never line by line).
-            // An unknown cost goes back at today's average (D27).
             $lines = $order->items()->get()->map(fn ($item) => [
                 'product_id'    => $item->product_id,
                 'warehouse_id'  => $item->warehouse_id,
