@@ -73,8 +73,15 @@ class OrderController extends Controller
         ->orderBy('id', 'desc')
         ->paginate(10);
 
+    $balances = $this->ledger->getBalancesForCustomers(
+        $user->tenant_id,
+        $orders->pluck('customer_id')->unique()->values()->all(),
+    );
+
     return response()->json([
-        'data' => OrderResource::collection($orders)->resolve(),
+        'data' => collect(OrderResource::collection($orders)->resolve())
+            ->map(fn ($order) => $order + ['customer_balance' => $balances[$order['customer_id']] ?? 0])
+            ->all(),
         'meta' => [
             'current_page' => $orders->currentPage(),
             'last_page'    => $orders->lastPage(),
