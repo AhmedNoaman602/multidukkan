@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\Store;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\LedgerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -81,6 +82,57 @@ class OrderIndexTest extends TestCase
             ->json('years');
 
         $this->assertSame([2026, 2025, 2024], $years);
+    }
+
+    /**
+     * Each row carries its customer's current balance, so two invoices of one customer
+     * show the same number.
+     */
+    public function test_index_shows_each_customers_current_balance(): void
+    {
+        $other  = Customer::factory()->create(['tenant_id' => $this->tenant->id]);
+        $first  = $this->chargedOrder($this->customer, 100);
+        $second = $this->chargedOrder($this->customer, 100);
+        $third  = $this->chargedOrder($other, 100);
+
+        $this->actingAs($this->admin)->postJson('/api/payments', [
+            'order_id'    => $third->id,
+            'customer_id' => $other->id,
+            'amount'      => 40,
+            'method'      => 'cash',
+        ])->assertStatus(201);
+
+        $rows = collect($this->actingAs($this->admin)->getJson('/api/orders')->assertStatus(200)->json('data'))
+            ->keyBy('id');
+
+        $this->assertEquals(200, $rows[$first->id]['customer_balance']);
+        $this->assertEquals(200, $rows[$second->id]['customer_balance']);
+        $this->assertEquals(60, $rows[$third->id]['customer_balance']);
+        $this->assertEquals(40, $rows[$third->id]['paid']);
+        $this->assertEquals(60, $rows[$third->id]['amount_remaining']);
+    }
+
+    private function chargedOrder(Customer $customer, float $total): Order
+    {
+        $order = Order::factory()->create([
+            'tenant_id'   => $this->tenant->id,
+            'store_id'    => $this->store->id,
+            'customer_id' => $customer->id,
+            'created_by'  => $this->admin->id,
+            'order_date'  => now()->toDateString(),
+            'total'       => $total,
+        ]);
+
+        app(LedgerService::class)->chargeOrder([
+            'tenant_id'      => $this->tenant->id,
+            'customer_id'    => $customer->id,
+            'store_id'       => $this->store->id,
+            'amount'         => $total,
+            'invoice_number' => $order->invoice_number,
+            'order_id'       => $order->id,
+        ]);
+
+        return $order;
     }
 
     public function test_index_does_not_leak_another_tenants_months(): void
