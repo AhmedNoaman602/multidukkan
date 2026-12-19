@@ -110,6 +110,28 @@ class InventoryTest extends TestCase
         );
       }
 
+      /**
+       * The store filter runs on the server, so the page count and total follow it.
+       */
+      public function test_inventory_list_can_be_filtered_by_store(): void {
+        $otherStore = Store::factory()->create(['tenant_id' => $this->tenant->id]);
+        $otherShelf = Warehouse::factory()->shelf()->create([
+            'tenant_id' => $this->tenant->id,
+            'store_id'  => $otherStore->id,
+        ]);
+        $otherRow = Inventory::factory()->create([
+            'tenant_id'    => $this->tenant->id,
+            'warehouse_id' => $otherShelf->id,
+            'product_id'   => $this->product->id,
+        ]);
+
+        $response = $this->actingAs($this->user)->getJson("/api/inventory?store_id={$otherStore->id}")->assertStatus(200);
+
+        $this->assertSame([$otherRow->id], array_column($response->json('data'), 'id'));
+        $this->assertSame(1, $response->json('meta.total'));
+        $this->assertSame(2, $this->actingAs($this->user)->getJson('/api/inventory')->json('meta.total'));
+      }
+
       public function test_can_update_inventory_threshold() : void {
         $this->actingAs($this->user)->putJson("/api/inventory/{$this->inventory->id}", [
             'threshold' => 20,

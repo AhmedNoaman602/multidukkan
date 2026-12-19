@@ -39,7 +39,11 @@ public function index(Request $request)
         })
         ->when($request->warehouse_id, fn($q) =>
             $q->where('warehouse_id', $request->warehouse_id)
-        )        ->with(['warehouse.store', 'product'])
+        )
+        ->when($request->integer('store_id'), fn ($q, $storeId) =>
+            $q->whereHas('warehouse', fn ($w) => $w->where('store_id', $storeId))
+        )
+        ->with(['warehouse.store', 'product'])
         ->orderByRaw('(select name from products where products.id = inventory.product_id)')
         ->orderByRaw('(select type from warehouses where warehouses.id = inventory.warehouse_id) = ? desc', [Warehouse::TYPE_SHELF])
         ->orderBy('inventory.id');
