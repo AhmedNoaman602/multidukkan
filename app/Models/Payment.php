@@ -21,6 +21,7 @@ class Payment extends Model
         'counts_as_cash',
         'payment_reference',
         'customer_return_id',
+        'cash_sheet_line_id',
     ];
 
     protected $casts = [

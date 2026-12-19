@@ -14,6 +14,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Models\SupplierRefund;
 use App\Models\User;
+use App\Services\CashSheetService;
 use App\Services\CustomerReturnService;
 use App\Services\InventoryService;
 use App\Services\LedgerService;
@@ -38,6 +39,7 @@ Auth::setUser($user);
 $run = fn (array $step) => match ($step['op']) {
     'sale'           => app(OrderService::class)->createOrder($step['data']),
     'auto_payment'   => app(PaymentService::class)->processAutoPayment($step['data'], $user),
+    'cash_sheet'     => app(CashSheetService::class)->create($step['data'], $user),
     'direct_payment' => app(PaymentService::class)->processDirectPayment($step['data'], $user),
     'cancel'         => app(OrderService::class)->cancelOrder(Order::findOrFail($step['data']['order_id']), $user, $step['data']['settlement'] ?? null),
     'refund'         => app(LedgerService::class)->issueRefund($step['data'] + ['tenant_id' => $user->tenant_id, 'user_id' => $user->id]),

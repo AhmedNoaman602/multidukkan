@@ -172,6 +172,7 @@ class PaymentService
                 'is_auto_reversible' => false,
                 'payment_reference'  => $data['payment_reference'] ?? null,
                 'paid_at'     => $paidAt,
+                'cash_sheet_line_id' => $data['cash_sheet_line_id'] ?? null,
             ]);
 
             $this->ledger->applyAmount([
