@@ -8,6 +8,9 @@ use App\Models\OrderItem;
 use App\Models\User;
 use App\Models\Order;
 use App\Models\Customer;
+use App\Support\LocalDateRange;
+use Carbon\CarbonInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 /**
  * Service for processing payments and managing their impact on the ledger.
@@ -67,6 +70,7 @@ class PaymentService
 
             $appliedAmount = min($data['amount'], $remaining);
             $excess        = max(0, round($data['amount'] - $remaining, 2));
+            $paidAt        = $this->paidAtFor($data['paid_on'] ?? null);
 
             $payment = Payment::create([
                 'tenant_id'   => $user->tenant_id,
@@ -77,7 +81,7 @@ class PaymentService
                 'counts_as_cash'     => true,
                 'is_auto_reversible' => false,
                 'payment_reference'  => $data['payment_reference'] ?? null,
-                'paid_at'     => now(),
+                'paid_at'     => $paidAt,
             ]);
 
             $this->ledger->applyAmount([
@@ -89,6 +93,7 @@ class PaymentService
                 'amount'      => $appliedAmount,
                 'invoice_number' => $order->invoice_number,
                 'user_id'     => $user->id,
+                'dated_at'    => $paidAt,
             ]);
 
             if ($excess > 0) {
@@ -98,6 +103,7 @@ class PaymentService
                     excludeOrderId: $order->id,
                     user: $user,
                     method: $data['method'],
+                    paidAt: $paidAt,
                     paymentReference: $data['payment_reference'] ?? null,
                 );
 
@@ -111,6 +117,7 @@ class PaymentService
                         'amount'         => $leftover,
                         'invoice_number' => $order->invoice_number,
                         'user_id'        => $user->id,
+                        'dated_at'       => $paidAt,
                     ]);
                 }
             }
@@ -130,64 +137,96 @@ class PaymentService
             }
 
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
-            $customerId = $customer->id;
-            $method     = $data['method'];
 
-            $plan      = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, (float) $data['amount']);
-            $remaining = $plan['leftover'];
-            $payments  = [];
-
-            foreach ($plan['allocations'] as ['order' => $order, 'amount' => $applyAmount]) {
-                $payment = Payment::create([
-                    'tenant_id'   => $user->tenant_id,
-                    'order_id'    => $order->id,
-                    'customer_id' => $customerId,
-                    'amount'      => $applyAmount,
-                    'method'      => $method,
-                    'counts_as_cash'     => true,
-                    'is_auto_reversible' => false,
-                    'payment_reference'  => $data['payment_reference'] ?? null,
-                    'paid_at'     => now(),
-                ]);
-
-                $this->ledger->applyAmount([
-                    'tenant_id'   => $user->tenant_id,
-                    'order_id'    => $order->id,
-                    'customer_id' => $customerId,
-                    'store_id'    => $user->store_id ?? $order->store_id,
-                    'payment_id'  => $payment->id,
-                    'amount'      => $applyAmount,
-                    'invoice_number' => $order->invoice_number,
-                    'user_id'     => $user->id,
-                ]);
-
-                $payments[] = $payment;
-            }
-
-            if ($remaining > 0 && $customer->is_walk_in) {
-                throw ValidationException::withMessages([
-                    'amount' => __('messages.walk_in_overpayment', [
-                        'remaining' => number_format(round((float) $data['amount'] - $remaining, 2), 2, '.', ''),
-                    ]),
-                ]);
-            }
-
-            if ($remaining > 0) {
-                $storeId = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
-                $this->ledger->addCredit([
-                    'tenant_id'   => $user->tenant_id,
-                    'customer_id' => $customerId,
-                    'store_id'    => $storeId,
-                    'amount'      => $remaining,
-                    'description' => 'Auto-payment excess credit',
-                    'user_id'     => $user->id,
-                ]);
-            }
+            $payments = $this->applyAuto($customer, $data, $user, $this->paidAtFor($data['paid_on'] ?? null));
 
             $idempotency?->update(['payment_ids' => array_map(fn (Payment $p) => $p->id, $payments)]);
 
             return $payments;
         }, attempts: 3);
+    }
+
+    /**
+     * Pays the customer's unpaid invoices oldest first; what is left becomes credit.
+     * No transaction of its own: the caller holds one and has locked the customer.
+     *
+     * @return Payment[]
+     */
+    public function applyAuto(Customer $customer, array $data, User $user, CarbonInterface $paidAt): array
+    {
+        $customerId = $customer->id;
+        $method     = $data['method'];
+
+        $plan      = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, (float) $data['amount']);
+        $remaining = $plan['leftover'];
+        $payments  = [];
+
+        foreach ($plan['allocations'] as ['order' => $order, 'amount' => $applyAmount]) {
+            $payment = Payment::create([
+                'tenant_id'   => $user->tenant_id,
+                'order_id'    => $order->id,
+                'customer_id' => $customerId,
+                'amount'      => $applyAmount,
+                'method'      => $method,
+                'counts_as_cash'     => true,
+                'is_auto_reversible' => false,
+                'payment_reference'  => $data['payment_reference'] ?? null,
+                'paid_at'     => $paidAt,
+            ]);
+
+            $this->ledger->applyAmount([
+                'tenant_id'   => $user->tenant_id,
+                'order_id'    => $order->id,
+                'customer_id' => $customerId,
+                'store_id'    => $user->store_id ?? $order->store_id,
+                'payment_id'  => $payment->id,
+                'amount'      => $applyAmount,
+                'invoice_number' => $order->invoice_number,
+                'user_id'     => $user->id,
+                'dated_at'    => $paidAt,
+            ]);
+
+            $payments[] = $payment;
+        }
+
+        if ($remaining > 0 && $customer->is_walk_in) {
+            throw ValidationException::withMessages([
+                'amount' => __('messages.walk_in_overpayment', [
+                    'remaining' => number_format(round((float) $data['amount'] - $remaining, 2), 2, '.', ''),
+                ]),
+            ]);
+        }
+
+        if ($remaining > 0) {
+            $storeId = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
+            $this->ledger->addCredit([
+                'tenant_id'   => $user->tenant_id,
+                'customer_id' => $customerId,
+                'store_id'    => $storeId,
+                'amount'      => $remaining,
+                'description' => 'Auto-payment excess credit',
+                'user_id'     => $user->id,
+                'dated_at'    => $paidAt,
+            ]);
+        }
+
+        return $payments;
+    }
+
+    /**
+     * The moment a payment is saved at: now for today (or no date), else 23:59:59 local of
+     * the chosen day, so it sorts after that day's invoices. Whole seconds: payments.paid_at
+     * has none, and the ledger row must match it exactly.
+     */
+    public function paidAtFor(?string $date): CarbonInterface
+    {
+        $timezone = LocalDateRange::businessTimezone();
+
+        if ($date === null || $date >= LocalDateRange::today($timezone)->toDateString()) {
+            return now();
+        }
+
+        return Carbon::parse("$date 23:59:59", $timezone)->utc();
     }
 
     /**
@@ -201,7 +240,7 @@ class PaymentService
             'amount'            => number_format((float) $data['amount'], 2, '.', ''),
             'method'            => $data['method'],
             'payment_reference' => $data['payment_reference'] ?? null,
-        ];
+        ] + (isset($data['paid_on']) ? ['paid_on' => $data['paid_on']] : []);
     }
 
 
@@ -211,6 +250,7 @@ class PaymentService
         int $excludeOrderId,
         User $user,
         string $method,
+        CarbonInterface $paidAt,
         ?string $paymentReference = null,
     ): float {
         $plan = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, $excess, $excludeOrderId);
@@ -225,7 +265,7 @@ class PaymentService
                 'counts_as_cash'     => true,
                 'is_auto_reversible' => false,
                 'payment_reference'  => $paymentReference,
-                'paid_at'     => now(),
+                'paid_at'     => $paidAt,
             ]);
 
             $this->ledger->applyAmount([
@@ -237,6 +277,7 @@ class PaymentService
                 'amount'         => $applyAmount,
                 'invoice_number' => $unpaidOrder->invoice_number,
                 'user_id'        => $user->id,
+                'dated_at'       => $paidAt,
             ]);
         }
 

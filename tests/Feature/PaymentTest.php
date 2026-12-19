@@ -44,7 +44,7 @@ $order = Order::factory()->create([
         'customer_id' => $customer->id,
         'order_id' => $order->id,
         'amount' => 500,
-        'created_at' => $today->copy()->setTime(12, 0)->utc(),
+        'paid_at' => $today->copy()->setTime(12, 0)->utc(),
     ]);
 
     // Payment yesterday
@@ -53,7 +53,7 @@ $order = Order::factory()->create([
         'customer_id' => $customer->id,
         'order_id' => $order->id,
         'amount' => 200,
-        'created_at' => $today->copy()->subDay()->setTime(12, 0)->utc(),
+        'paid_at' => $today->copy()->subDay()->setTime(12, 0)->utc(),
     ]);
 
     $response = $this->actingAs($user)->getJson('/api/payments?date=' . $today->toDateString());
