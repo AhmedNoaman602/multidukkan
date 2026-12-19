@@ -7,6 +7,7 @@ use App\Http\Requests\StoreInventoryRequest;
 use App\Http\Requests\UpdateInventoryRequest;
 use App\Http\Resources\InventoryResource;
 use App\Models\Inventory;
+use App\Models\Warehouse;
 use Illuminate\Http\Request;
 use App\Services\InventoryService;
 use App\Http\Requests\AdjustInventoryRequest;
@@ -38,8 +39,10 @@ public function index(Request $request)
         })
         ->when($request->warehouse_id, fn($q) =>
             $q->where('warehouse_id', $request->warehouse_id)
-        )
-        ->with(['warehouse.store', 'product']);
+        )        ->with(['warehouse.store', 'product'])
+        ->orderByRaw('(select name from products where products.id = inventory.product_id)')
+        ->orderByRaw('(select type from warehouses where warehouses.id = inventory.warehouse_id) = ? desc', [Warehouse::TYPE_SHELF])
+        ->orderBy('inventory.id');
 
     if ($request->per_page === 'all') {
         return response()->json([

@@ -86,6 +86,30 @@ class InventoryTest extends TestCase
             ]);
       }
 
+      /**
+       * Products A→Z across pages; one product's locations stay together, shelf first.
+       */
+      public function test_inventory_list_is_sorted_by_product_name_shelf_first(): void {
+        $this->product->update(['name' => 'ب صنف']);
+        $storage = Warehouse::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'store_id'  => $this->store->id,
+            'type'      => Warehouse::TYPE_STORAGE,
+        ]);
+        foreach (['ج صنف', 'أ صنف'] as $name) {
+            $product = Product::factory()->create(['tenant_id' => $this->tenant->id, 'name' => $name]);
+            Inventory::factory()->create(['tenant_id' => $this->tenant->id, 'warehouse_id' => $storage->id, 'product_id' => $product->id]);
+            Inventory::factory()->create(['tenant_id' => $this->tenant->id, 'warehouse_id' => $this->warehouse->id, 'product_id' => $product->id]);
+        }
+
+        $rows = $this->actingAs($this->user)->getJson('/api/inventory?per_page=all')->assertStatus(200)->json('data');
+
+        $this->assertSame(
+            ['أ صنف shelf', 'أ صنف storage', 'ب صنف shelf', 'ج صنف shelf', 'ج صنف storage'],
+            array_map(fn ($row) => $row['product_name'] . ' ' . $row['warehouse_type'], $rows),
+        );
+      }
+
       public function test_can_update_inventory_threshold() : void {
         $this->actingAs($this->user)->putJson("/api/inventory/{$this->inventory->id}", [
             'threshold' => 20,
