@@ -68,6 +68,8 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/payments/auto', [PaymentController::class, 'autoPayment']);
     Route::post('/payments', [PaymentController::class, 'store']);
     Route::patch('/payments/{payment}', [PaymentController::class, 'update']);
+    Route::get('/cash-sheets', [CashSheetController::class, 'index']);
+    Route::get('/cash-sheets/{cashSheet}', [CashSheetController::class, 'show']);
     Route::post('/cash-sheets', [CashSheetController::class, 'store']);
 
     Route::get('/customers', [CustomerController::class, 'index']);
