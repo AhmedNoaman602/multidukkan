@@ -8,10 +8,7 @@ use App\Models\OrderItem;
 use App\Models\User;
 use App\Models\Order;
 use App\Models\Customer;
-use App\Models\IdempotencyKey;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Validation\ValidationException;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 /**
  * Service for processing payments and managing their impact on the ledger.
  * 
@@ -26,7 +23,10 @@ class PaymentService
     /**
      * Create a new class instance.
      */
-    public function __construct(protected LedgerService $ledger) {}
+    public function __construct(
+        protected LedgerService $ledger,
+        protected IdempotencyService $idempotency,
+    ) {}
 
     /**
      * What is left to collect is orders.total (ADR-004) minus payments net of refunds,
@@ -36,7 +36,7 @@ class PaymentService
     public function processDirectPayment(array $data , User $user) : Payment
     {
         return DB::transaction(function () use ($data , $user) {
-            $idempotency = $this->reserveIdempotencyKey($user, 'payment.direct', $data);
+            $idempotency = $this->idempotency->reserve($user, $data['idempotency_key'] ?? null, 'payment.direct', $this->keyDetails($data));
             if ($idempotency?->payment_ids !== null) {
                 return Payment::findOrFail($idempotency->payment_ids[0]);
             }
@@ -124,7 +124,7 @@ class PaymentService
     public function processAutoPayment(array $data, User $user): array
     {
         return DB::transaction(function () use ($data, $user) {
-            $idempotency = $this->reserveIdempotencyKey($user, 'payment.auto', $data);
+            $idempotency = $this->idempotency->reserve($user, $data['idempotency_key'] ?? null, 'payment.auto', $this->keyDetails($data));
             if ($idempotency?->payment_ids !== null) {
                 return Payment::whereKey($idempotency->payment_ids)->orderBy('id')->get()->all();
             }
@@ -190,41 +190,18 @@ class PaymentService
         }, attempts: 3);
     }
 
-    private function reserveIdempotencyKey(User $user, string $operation, array $data): ?IdempotencyKey
+    /**
+     * The details a retry must repeat. Keep the order: it is part of the hash.
+     */
+    private function keyDetails(array $data): array
     {
-        $key = $data['idempotency_key'] ?? null;
-        if ($key === null) {
-            return null;
-        }
-
-        $requestHash = hash('sha256', json_encode([
-            'operation'         => $operation,
+        return [
             'customer_id'       => (int) $data['customer_id'],
             'order_id'          => isset($data['order_id']) ? (int) $data['order_id'] : null,
             'amount'            => number_format((float) $data['amount'], 2, '.', ''),
             'method'            => $data['method'],
             'payment_reference' => $data['payment_reference'] ?? null,
-        ]));
-
-        try {
-            return IdempotencyKey::create([
-                'tenant_id'       => $user->tenant_id,
-                'idempotency_key' => $key,
-                'operation'       => $operation,
-                'request_hash'    => $requestHash,
-            ]);
-        } catch (UniqueConstraintViolationException) {
-            $existing = IdempotencyKey::where('tenant_id', $user->tenant_id)
-                ->where('idempotency_key', $key)
-                ->sharedLock()
-                ->firstOrFail();
-
-            if ($existing->operation !== $operation || $existing->request_hash !== $requestHash) {
-                throw new ConflictHttpException(__('messages.idempotency_key_reused'));
-            }
-
-            return $existing;
-        }
+        ];
     }
 
 
