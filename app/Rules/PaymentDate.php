@@ -16,6 +16,19 @@ class PaymentDate implements ValidationRule
 {
     public function __construct(private User $user) {}
 
+    /**
+     * @return array{can_pick_past: bool, earliest: ?string}
+     */
+    public static function limitsFor(User $user): array
+    {
+        $canPickPast = $user->role !== 'store_staff';
+
+        return [
+            'can_pick_past' => $canPickPast,
+            'earliest'      => $canPickPast ? app(OpeningBalanceService::class)->startDate($user->tenant_id) : null,
+        ];
+    }
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         $today = LocalDateRange::today(LocalDateRange::businessTimezone())->toDateString();
@@ -29,14 +42,15 @@ class PaymentDate implements ValidationRule
             return;
         }
 
-        if ($this->user->role === 'store_staff') {
+        $limits = self::limitsFor($this->user);
+
+        if (! $limits['can_pick_past']) {
             $fail(__('messages.payment_date_today_only'));
             return;
         }
 
-        $start = app(OpeningBalanceService::class)->startDate($this->user->tenant_id);
-        if ($value < $start) {
-            $fail(__('messages.payment_date_before_start', ['date' => $start]));
+        if ($value < $limits['earliest']) {
+            $fail(__('messages.payment_date_before_start', ['date' => $limits['earliest']]));
         }
     }
 }

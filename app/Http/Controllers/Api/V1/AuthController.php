@@ -13,6 +13,7 @@ use App\Models\Tenant;
 use App\Models\Customer;
 use App\Http\Requests\LoginRequest;
 use App\Http\Requests\RegisterRequest;
+use App\Rules\PaymentDate;
 class AuthController extends Controller
 {
 
@@ -152,6 +153,7 @@ if (!$user || !Hash::check($request->password, $user->password)) {
              ->value('id'),
                 'has_store' => $user->tenant->stores()->exists(),
         'staff_cash_refunds_enabled' => (bool) $user->tenant->staff_cash_refunds_enabled,
+        'payment_dates' => PaymentDate::limitsFor($user),
     ]);
 }
 }

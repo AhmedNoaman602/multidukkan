@@ -265,6 +265,16 @@ class PaymentDateTest extends TestCase
         $this->payAuto(100, '2026-12-14')->assertStatus(201);
     }
 
+    public function test_me_tells_the_screen_the_same_limits_the_rule_checks(): void
+    {
+        $this->actingAs($this->admin)->getJson('/api/me')->assertOk()
+            ->assertJsonPath('payment_dates', ['can_pick_past' => true, 'earliest' => '2026-10-01']);
+        $this->actingAs($this->staff('store_manager'))->getJson('/api/me')->assertOk()
+            ->assertJsonPath('payment_dates', ['can_pick_past' => true, 'earliest' => '2026-10-01']);
+        $this->actingAs($this->staff('store_staff'))->getJson('/api/me')->assertOk()
+            ->assertJsonPath('payment_dates', ['can_pick_past' => false, 'earliest' => null]);
+    }
+
     public function test_a_badly_written_date_is_refused(): void
     {
         $this->payAuto(100, '18/12/2026')->assertStatus(422)->assertJsonValidationErrors('paid_on');
