@@ -6,6 +6,7 @@ use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use App\Models\Customer;
 use App\Rules\BelongsToTenant;
+use App\Rules\PaymentDate;
 
 class AutoPaymentRequest extends FormRequest
 {
@@ -37,6 +38,7 @@ class AutoPaymentRequest extends FormRequest
             'amount'      => ['required', 'numeric', 'min:0.01', 'max:99999999.99', 'decimal:0,2'],
             'method'      => ['required', 'in:cash,bank_transfer,instapay,vodafone_cash,orange_cash,check'],
             'payment_reference' => ['nullable', 'string', 'max:255'],
+            'paid_on'           => ['bail', 'nullable', 'date_format:Y-m-d', new PaymentDate(auth()->user())],
             'idempotency_key'   => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_-]+$/'],
         ];
     }

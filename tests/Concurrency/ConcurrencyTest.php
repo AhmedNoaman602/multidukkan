@@ -233,6 +233,36 @@ class ConcurrencyTest extends TestCase
     }
 
     /**
+     * Two cash sheets share two customers, typed in opposite order. The child's sheet
+     * has run and holds both customers' locks when this one arrives.
+     * Correct result: this sheet waits (customers are locked in id order), then both save.
+     */
+    public function test_two_cash_sheets_sharing_customers_both_save(): void
+    {
+        $other = Customer::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->unpaidOrder(100, now()->subDay());
+
+        $line = fn (Customer $customer, float $amount) => ['customer_id' => $customer->id, 'amount' => $amount, 'method' => 'cash'];
+
+        $child = $this->startChild(
+            [['op' => 'cash_sheet', 'data' => ['lines' => [$line($other, 30), $line($this->customer, 60)]]]],
+            holdSeconds: 2,
+        );
+
+        $this->actingAs($this->user)->postJson('/api/cash-sheets', [
+            'lines' => [$line($this->customer, 60), $line($other, 20)],
+        ])->assertStatus(201);
+
+        $this->finish($child);
+
+        $this->assertSame(2, DB::table('cash_sheets')->count());
+        $this->assertSame(4, DB::table('cash_sheet_lines')->count());
+        // 100 owed: the child's 60 pays first, this sheet's 60 pays the last 40 and keeps 20.
+        $this->assertEquals(-20, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+        $this->assertEquals(-50, app(LedgerService::class)->getBalance($this->tenant->id, $other->id));
+    }
+
+    /**
      * Two cancels of one unpaid order at the same moment (a double click). The child's
      * cancel has run but not committed when this one arrives; both passed the
      * controller's "already cancelled?" check before either transaction began.

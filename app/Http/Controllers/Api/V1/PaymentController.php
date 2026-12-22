@@ -27,10 +27,10 @@ class PaymentController extends Controller
         })
         ->tap(fn($q) => LocalDateRange::apply($q, $request->merge([
             'date_exact' => $request->input('date'),
-        ]), 'created_at', LocalDateRange::businessTimezone()))
+        ]), 'paid_at', LocalDateRange::businessTimezone()))
         ->cashOnly()
         ->with('customer:id,name', 'order:id,store_id')
-        ->orderBy('created_at', 'desc')
+        ->orderBy('paid_at', 'desc')
         ->get();
 
     return response()->json([

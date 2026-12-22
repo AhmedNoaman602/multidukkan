@@ -42,6 +42,7 @@ erDiagram
 | Product / Unit | [products-and-units.md](products-and-units.md) | What is sold, at five price tiers, in up to two units |
 | Order / OrderItem | [orders.md](orders.md) | A sale: snapshot of what was sold at what price |
 | Payment | [payments-and-credit.md](payments-and-credit.md) | Money in, credit applied, refunds out |
+| CashSheet / CashSheetLine | [payments-and-credit.md](payments-and-credit.md#cash-sheets-post-cash-sheets-added-2026-12) | Many customers' payments for one day, saved as one record |
 | LedgerEntry | [ledger.md](ledger.md) | **The financial source of truth** |
 | Inventory / Warehouse / InventoryTransaction | [inventory-and-warehouses.md](inventory-and-warehouses.md) | Where stock physically is, and every movement |
 | StockTransfer / StockTransferItem | [stock-transfers.md](stock-transfers.md) | Moving stock between locations of one store |

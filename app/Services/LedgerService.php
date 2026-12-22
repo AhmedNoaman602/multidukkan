@@ -72,9 +72,9 @@ class LedgerService
     /**
      * Create a ledger entry representing a customer payment applied to an order.
      */
-    public function applyAmount(array $data) : LedgerEntry 
+    public function applyAmount(array $data) : LedgerEntry
     {
-        return LedgerEntry::create([
+        return $this->createDated([
             'tenant_id' => $data['tenant_id'],
             'customer_id' => $data['customer_id'],
             'store_id' => $data['store_id'],
@@ -84,7 +84,21 @@ class LedgerService
             'description' => 'Payment for order ' . $data['invoice_number'],
             'reference_type' => 'payment',
             'reference_id' => $data['payment_id'],
-        ]);
+        ], $data['dated_at'] ?? null);
+    }
+
+    /**
+     * created_at is not fillable, so a dated row sets it before the first save.
+     */
+    private function createDated(array $attributes, ?\DateTimeInterface $datedAt): LedgerEntry
+    {
+        $entry = new LedgerEntry($attributes);
+        if ($datedAt !== null) {
+            $entry->created_at = $datedAt;
+        }
+        $entry->save();
+
+        return $entry;
     }
    
     /**
@@ -230,7 +244,7 @@ class LedgerService
      */
     public function applyCreditOverPayment(array $data) : LedgerEntry
     {
-        return LedgerEntry::create([
+        return $this->createDated([
             'tenant_id' => $data['tenant_id'],
             'customer_id' => $data['customer_id'],
             'store_id' => $data['store_id'],
@@ -240,7 +254,7 @@ class LedgerService
             'description' => 'Overpayment credit for order ' . $data['invoice_number'],
             'reference_type' => 'payment',
             'reference_id' => $data['payment_id'],
-        ]);
+        ], $data['dated_at'] ?? null);
     }
 
     /**
@@ -490,7 +504,7 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
      */
     public function addCredit(array $data) : LedgerEntry 
     {
-        return LedgerEntry::create([
+        return $this->createDated([
             'tenant_id' => $data['tenant_id'],
             'customer_id' => $data['customer_id'],
             'store_id' => $data['store_id'],
@@ -500,7 +514,7 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
             'description' => $data['description'] ?? 'Manual credit',
             'reference_type' => 'manual',
             'reference_id' => $data['customer_id'],
-        ]);
+        ], $data['dated_at'] ?? null);
     }
 
     /**

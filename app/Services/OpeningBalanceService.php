@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\LocalDateRange;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -23,6 +24,31 @@ class OpeningBalanceService
 
     public function __construct(private LedgerService $ledger)
     {
+    }
+
+    /**
+     * The first day the shop's records may be dated: its earliest opening balance,
+     * or the day the shop was created if it has none.
+     */
+    public function startDate(int $tenantId): string
+    {
+        $timezone = LocalDateRange::businessTimezone();
+
+        $openingCredit = LedgerEntry::where('tenant_id', $tenantId)->where('reference_type', 'opening')->min('created_at');
+
+        $dates = array_filter([
+            Order::where('tenant_id', $tenantId)->opening()->min('order_date'),
+            PurchaseOrder::where('tenant_id', $tenantId)->opening()->min('order_date'),
+            $openingCredit ? Carbon::parse($openingCredit, 'UTC')->setTimezone($timezone)->toDateString() : null,
+        ]);
+
+        if ($dates !== []) {
+            return Carbon::parse(min($dates))->toDateString();
+        }
+
+        $createdAt = DB::table('tenants')->where('id', $tenantId)->value('created_at');
+
+        return Carbon::parse($createdAt, 'UTC')->setTimezone($timezone)->toDateString();
     }
 
     /**
