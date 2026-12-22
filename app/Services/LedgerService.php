@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Services;
+use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\CustomerReturn;
 use App\Models\LedgerEntry;
@@ -1036,6 +1037,8 @@ public function restoreCredit(array $data): LedgerEntry
     /**
      * Adjust a payment amount and method.
      * Validates that the payment hasn't already been refunded, updates the payment record, and modifies the ledger payment amount.
+     * A payment can't be raised above what its invoice still owes. Each edit that changes something
+     * writes one audit row with the old and new values, in the same transaction.
      *
      * The cancelled-invoice check runs after the payment lock, which a running cancel also
      * holds, so it sees a cancel that just committed.
@@ -1063,15 +1066,33 @@ public function restoreCredit(array $data): LedgerEntry
             ]);
         }
 
-        $otherPaymentsTotal = Payment::where('order_id', $payment->order_id)
-            ->where('id', '!=', $payment->id)
-            ->sum(DB::raw('amount - COALESCE(refunded_amount, 0)'));
-
         if ($newAmount <= $payment->refunded_amount) {
             throw ValidationException::withMessages([
                 'amount' => __('messages.amount_below_refunded')
             ]);
         }
+
+        $oldAmount = round((float) $payment->amount, 2);
+        $newAmount = round($newAmount, 2);
+        $maxAmount = round($oldAmount + $this->owedOn($payment->order), 2);
+
+        if ($newAmount > $oldAmount && $newAmount > $maxAmount) {
+            throw ValidationException::withMessages([
+                'amount' => __('messages.payment_edit_exceeds_invoice', [
+                    'max' => number_format(max($oldAmount, $maxAmount), 2, '.', ''),
+                ]),
+            ]);
+        }
+
+        $changes = array_filter([
+            'amount' => [number_format($oldAmount, 2, '.', ''), number_format($newAmount, 2, '.', '')],
+            'method' => [$payment->method, $newMethod],
+        ], fn (array $change) => $change[0] !== $change[1]);
+
+        if ($changes === []) {
+            return;
+        }
+
         LedgerEntry::where('reference_type', 'payment')
             ->where('reference_id', $payment->id)
             ->where('type', 'PAYMENT')
@@ -1081,8 +1102,15 @@ public function restoreCredit(array $data): LedgerEntry
             'amount' => $newAmount,
             'method' => $newMethod,
         ]);
+
+        AuditLog::create([
+            'tenant_id'      => $payment->tenant_id,
+            'user_id'        => auth()->id(),
+            'auditable_type' => Payment::class,
+            'auditable_id'   => $payment->id,
+            'action'         => 'updated',
+            'changes'        => $changes,
+        ]);
         }, attempts: 3);
-
-
     }
 }

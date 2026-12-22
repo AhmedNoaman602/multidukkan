@@ -35,7 +35,7 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 | 18 | Three error-extraction styles in one controller | 🟢 | `OrderController.php` |
 | 19 | `ProductController::update` / `WarehouseController` bypass `validated()` | 🟢 | 2 controllers |
 | 20 | `LedgerEntry::TYPES` is stale dead code | 🟢 | `LedgerEntry.php` |
-| 21 | Dead `$otherPaymentsTotal` in `adjustPayment` | 🟢 | `LedgerService.php:501` |
+| 21 | ✅ Fixed — dead `$otherPaymentsTotal` in `adjustPayment` | 🟢 | `LedgerService.php:501` |
 | 22 | `withTrashed()` on routes for non-soft-deleting models | 🟢 | `routes/api.php:74,81` |
 | 23 | `PurchaseOrderController::index` uses MySQL-only `YEAR()` | 🟢 | `PurchaseOrderController.php:24` |
 | 24 | `orders.discount` stored unclamped | 🟢 | `OrderService.php:182,244` |
@@ -430,8 +430,8 @@ delete it or make it the single source and validate against it.
 
 ### 21. Dead `$otherPaymentsTotal`
 
-`LedgerService::adjustPayment:501` computes a sum and never uses it. Already on the AI guide's known-
-defects list.
+**Status**: ✅ Fixed (2026-12-22) — replaced by a real cap: an edit can't raise a payment above what its
+invoice still owes. Covered by `PaymentEditTest`.
 
 ### 22. `withTrashed()` on routes for non-soft-deleting models
 

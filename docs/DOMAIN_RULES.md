@@ -132,7 +132,7 @@ Append-only has exactly two documented exceptions, both in `LedgerService`:
 
 | Method | Edits | Guard | Rationale |
 |---|---|---|---|
-| `adjustPayment(Payment, float, string)` | the `PAYMENT` entry's `amount` | blocked if `refunded_amount > 0`, or if the new amount ≤ already-refunded | Cashier typed the wrong number. A reversal pair would pollute the statement for what was a typo. |
+| `adjustPayment(Payment, float, string)` | the `PAYMENT` entry's `amount` | blocked if `refunded_amount > 0`, if the new amount ≤ already-refunded, or if it's raised above what the invoice still owes; each edit writes an `audit_logs` row | Cashier typed the wrong number. A reversal pair would pollute the statement for what was a typo. |
 | `adjustOrderCharge(Order, float)` | the `ORDER_CHARGE` entry's `amount` **and** `orders.total` | none — callers gate via `ensureOrderIsEditable` | Item/discount changes must keep the ledger and `orders.total` in lockstep (ADR-004). |
 
 **Everything else appends.** Corrections are new rows: `REVERSAL`, `REFUND`, `CREDIT_APPLY`,

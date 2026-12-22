@@ -35,7 +35,7 @@
 ## Known open defects (fix only when asked; don't be surprised by them)
 
 - Invoice numbers collide after 999/year (substr(-3) parsing) — both `OrderService` and `PurchaseOrderService`.
-- `adjustItem` not transaction-wrapped; `adjustPayment` computes but never uses `$otherPaymentsTotal`.
+- `adjustItem` not transaction-wrapped.
 - Stale `BUG:` comment in `PurchaseOrderService` describing already-fixed cost averaging.
 
 ## How to modify code here

@@ -655,7 +655,8 @@ user-facing message, the service's version is the actual guard.
 One of only two sanctioned in-place ledger edits (ADR-006). Blocked if the payment has any
 `refunded_amount`, or if the new amount is at or below what's already refunded. Updates the `PAYMENT`
 entry's amount and the payment row inside a transaction.
-⚠️ `$otherPaymentsTotal` is computed and never used — known dead code.
+The new amount can't be above the payment itself plus what its invoice still owes, and each real edit
+writes one `audit_logs` row with the old and new values.
 
 ### 5.5 Cancelling an order
 

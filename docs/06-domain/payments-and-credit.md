@@ -67,13 +67,16 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 
 `PATCH /payments/{p}` → `LedgerService::adjustPayment`: updates amount+method and the linked `PAYMENT` entry in place ([ADR-006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md)). Blocked once any refund exists on the payment.
 
+- **Cap**: a payment can't be raised above itself + what its invoice still owes (422 with the maximum). Lowering is always allowed, so an invoice overpaid by an old edit can be corrected.
+- **History**: each edit that changes the amount or method writes one `audit_logs` row (old and new values, who) in the same transaction. It shows on the activity page with the invoice number.
+- Money taken off an edited payment is not moved to other invoices, and a cash sheet line keeps the amount typed on the sheet.
+
 ## Known defects (do not silently "fix" — they're tracked)
 
 - `processDirectPayment` throws `new \ValidationException(...)` (nonexistent root-namespace class) on the already-fully-paid path → fatals instead of a 422.
-- `adjustPayment` computes `$otherPaymentsTotal` but never uses it — the overpayment-via-edit case isn't validated, so editing a payment upward can silently overpay an order without generating credit.
 
 ---
 **Related documents**: [Ledger](ledger.md), [Order Lifecycle](../07-business-rules/order-lifecycle.md), [Financial Calculations](../07-business-rules/financial-calculations.md).
-**Future improvements**: fix the two defects above; decide whether payment edits should cascade excess like direct payments do.
+**Future improvements**: fix the defect above; decide whether payment edits should cascade excess like direct payments do.
 **Open questions**: should refunds also be possible against credit balances (cash-out of credit) as a first-class flow? Currently only via `REFUND` after payment.
 **Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-20 (payment day + cash sheets added).

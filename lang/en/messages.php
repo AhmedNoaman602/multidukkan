@@ -111,6 +111,7 @@ return [
     'refund_select_order_or_payment' => 'Please select a specific order or payment to refund from',
     'cannot_edit_refunded_payment' => 'Cannot edit a refunded payment. Reverse the refund first',
     'amount_below_refunded' => 'Cannot set amount below refunded amount',
+    'payment_edit_exceeds_invoice' => 'This payment can\'t be more than :max, or the invoice would be overpaid.',
     'payment_not_adjustable' => 'Only cash payments can be edited. This payment was settled from credit or a return',
     'order_already_fully_paid' => 'Order is already fully paid',
     'payment_date_future' => 'A payment can\'t be recorded for a future date.',

@@ -25,4 +25,4 @@ Everything else is appended: cancellations create `REVERSAL` / `PURCHASE_REVERSA
 - If auditors/enterprise customers ever require pure append-only, add an `amount_history` JSON or an edits audit table — superseding ADR required.
 
 ---
-**Related**: [Ledger](../../06-domain/ledger.md), [ADR-003](ADR-003-ledger-single-source-of-truth.md), [ADR-004](ADR-004-stored-order-total.md). **Open questions**: should `adjustPayment` record the old amount somewhere for audit? **Last reviewed**: 2026-07-08.
+**Related**: [Ledger](../../06-domain/ledger.md), [ADR-003](ADR-003-ledger-single-source-of-truth.md), [ADR-004](ADR-004-stored-order-total.md). **Open questions**: none. `adjustPayment` records the old and new values in `audit_logs` since 2026-12-22; the in-place edit itself is unchanged. **Last reviewed**: 2026-07-08.
