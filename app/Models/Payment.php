@@ -22,6 +22,7 @@ class Payment extends Model
         'payment_reference',
         'customer_return_id',
         'cash_sheet_line_id',
+        'receipt_id',
     ];
 
     protected $casts = [
@@ -47,6 +48,11 @@ class Payment extends Model
     public function customerReturn()
     {
         return $this->belongsTo(CustomerReturn::class);
+    }
+
+    public function receipt()
+    {
+        return $this->belongsTo(CustomerReceipt::class, 'receipt_id');
     }
 
     public function scopeCashOnly($query)

@@ -24,6 +24,7 @@ class LedgerEntry extends Model
     'description',
     'reference_id',
     'reference_type',
+    'receipt_id',
 ];
 
     protected $casts = [
@@ -62,6 +63,10 @@ class LedgerEntry extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+    public function receipt()
+    {
+        return $this->belongsTo(CustomerReceipt::class, 'receipt_id');
     }
     // public function reference()
     // {
