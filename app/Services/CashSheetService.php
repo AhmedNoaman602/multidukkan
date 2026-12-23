@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Models\CashSheet;
 use App\Models\CashSheetLine;
 use App\Models\Customer;
-use App\Models\Payment;
+use App\Models\CustomerReceipt;
 use App\Models\User;
 use App\Support\LocalDateRange;
 use Illuminate\Support\Arr;
@@ -64,18 +64,21 @@ class CashSheetService
                 ]);
 
                 try {
-                    $paid = $this->payments->applyAuto(
+                    $receipt = $this->payments->applyAuto(
                         $customers[$line['customer_id']],
                         $line + ['cash_sheet_line_id' => $sheetLine->id],
                         $user,
                         $paidAt,
+                        CustomerReceipt::SOURCE_SHEET,
                     );
                 } catch (ValidationException $e) {
                     throw ValidationException::withMessages(["lines.$index.amount" => Arr::flatten($e->errors())]);
                 }
 
-                $toInvoices = array_sum(array_map(fn (Payment $payment) => (float) $payment->amount, $paid));
-                $sheetLine->update(['credit_amount' => round((float) $line['amount'] - $toInvoices, 2)]);
+                $sheetLine->update([
+                    'receipt_id'    => $receipt->id,
+                    'credit_amount' => $receipt->credit_amount,
+                ]);
             }
 
             $idempotency?->update(['cash_sheet_id' => $sheet->id]);

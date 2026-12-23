@@ -85,6 +85,7 @@ class LedgerService
             'description' => 'Payment for order ' . $data['invoice_number'],
             'reference_type' => 'payment',
             'reference_id' => $data['payment_id'],
+            'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
     }
 
@@ -515,6 +516,7 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
             'description' => $data['description'] ?? 'Manual credit',
             'reference_type' => 'manual',
             'reference_id' => $data['customer_id'],
+            'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
     }
 

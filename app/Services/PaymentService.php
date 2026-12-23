@@ -8,8 +8,10 @@ use App\Models\OrderItem;
 use App\Models\User;
 use App\Models\Order;
 use App\Models\Customer;
+use App\Models\CustomerReceipt;
 use App\Support\LocalDateRange;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 /**
@@ -138,7 +140,8 @@ class PaymentService
 
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
 
-            $payments = $this->applyAuto($customer, $data, $user, $this->paidAtFor($data['paid_on'] ?? null));
+            $receipt  = $this->applyAuto($customer, $data, $user, $this->paidAtFor($data['paid_on'] ?? null), CustomerReceipt::SOURCE_BALANCE);
+            $payments = $receipt->payments->all();
 
             $idempotency?->update(['payment_ids' => array_map(fn (Payment $p) => $p->id, $payments)]);
 
@@ -149,17 +152,29 @@ class PaymentService
     /**
      * Pays the customer's unpaid invoices oldest first; what is left becomes credit.
      * No transaction of its own: the caller holds one and has locked the customer.
-     *
-     * @return Payment[]
      */
-    public function applyAuto(Customer $customer, array $data, User $user, CarbonInterface $paidAt): array
+    public function applyAuto(Customer $customer, array $data, User $user, CarbonInterface $paidAt, string $source): CustomerReceipt
     {
         $customerId = $customer->id;
         $method     = $data['method'];
 
         $plan      = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, (float) $data['amount']);
         $remaining = $plan['leftover'];
+        $storeId   = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
         $payments  = [];
+
+        $receipt = CustomerReceipt::create([
+            'tenant_id'         => $user->tenant_id,
+            'store_id'          => $storeId,
+            'customer_id'       => $customerId,
+            'user_id'           => $user->id,
+            'amount'            => $data['amount'],
+            'credit_amount'     => $remaining,
+            'method'            => $method,
+            'payment_reference' => $data['payment_reference'] ?? null,
+            'paid_at'           => $paidAt,
+            'source'            => $source,
+        ]);
 
         foreach ($plan['allocations'] as ['order' => $order, 'amount' => $applyAmount]) {
             $payment = Payment::create([
@@ -173,6 +188,7 @@ class PaymentService
                 'payment_reference'  => $data['payment_reference'] ?? null,
                 'paid_at'     => $paidAt,
                 'cash_sheet_line_id' => $data['cash_sheet_line_id'] ?? null,
+                'receipt_id'  => $receipt->id,
             ]);
 
             $this->ledger->applyAmount([
@@ -181,6 +197,7 @@ class PaymentService
                 'customer_id' => $customerId,
                 'store_id'    => $user->store_id ?? $order->store_id,
                 'payment_id'  => $payment->id,
+                'receipt_id'  => $receipt->id,
                 'amount'      => $applyAmount,
                 'invoice_number' => $order->invoice_number,
                 'user_id'     => $user->id,
@@ -199,19 +216,19 @@ class PaymentService
         }
 
         if ($remaining > 0) {
-            $storeId = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
             $this->ledger->addCredit([
                 'tenant_id'   => $user->tenant_id,
                 'customer_id' => $customerId,
                 'store_id'    => $storeId,
                 'amount'      => $remaining,
                 'description' => 'Auto-payment excess credit',
+                'receipt_id'  => $receipt->id,
                 'user_id'     => $user->id,
                 'dated_at'    => $paidAt,
             ]);
         }
 
-        return $payments;
+        return $receipt->setRelation('payments', new Collection($payments));
     }
 
     /**
