@@ -256,6 +256,7 @@ class LedgerService
             'description' => 'Overpayment credit for order ' . $data['invoice_number'],
             'reference_type' => 'payment',
             'reference_id' => $data['payment_id'],
+            'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
     }
 

@@ -6,11 +6,14 @@ use App\Models\CashSheet;
 use App\Models\CashSheetLine;
 use App\Models\Customer;
 use App\Models\CustomerReceipt;
+use App\Models\Inventory;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Models\Store;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Models\Warehouse;
 use App\Services\LedgerService;
 use App\Support\LocalDateRange;
 use Illuminate\Database\QueryException;
@@ -29,6 +32,7 @@ class CustomerReceiptTest extends TestCase
     private User $admin;
     private Store $store;
     private Customer $customer;
+    private Product $product;
 
     protected function setUp(): void
     {
@@ -45,6 +49,18 @@ class CustomerReceiptTest extends TestCase
         ]);
         $this->store    = Store::factory()->create(['tenant_id' => $this->tenant->id]);
         $this->customer = Customer::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->product  = Product::factory()->create(['tenant_id' => $this->tenant->id, 'price' => 100]);
+
+        $shelf = Warehouse::factory()->shelf()->create([
+            'tenant_id' => $this->tenant->id,
+            'store_id'  => $this->store->id,
+        ]);
+        Inventory::factory()->create([
+            'tenant_id'    => $this->tenant->id,
+            'warehouse_id' => $shelf->id,
+            'product_id'   => $this->product->id,
+            'quantity'     => 100,
+        ]);
     }
 
     private function receipt(array $overrides = []): CustomerReceipt
@@ -354,5 +370,137 @@ class CustomerReceiptTest extends TestCase
 
         $this->assertDatabaseCount('customer_receipts', 0);
         $this->assertDatabaseCount('cash_sheet_lines', 0);
+    }
+
+    // ── Money taken for a chosen invoice ──
+
+    private function payInvoice(Order $order, array $data, ?string $key = null): TestResponse
+    {
+        return $this->actingAs($this->admin)
+            ->withHeaders($key === null ? [] : ['Idempotency-Key' => $key])
+            ->postJson('/api/payments', $data + [
+                'order_id'    => $order->id,
+                'customer_id' => $order->customer_id,
+                'method'      => 'cash',
+            ]);
+    }
+
+    public function test_a_part_payment_of_a_chosen_invoice_is_one_receipt(): void
+    {
+        $order = $this->unpaidOrder($this->customer, 300);
+
+        $this->payInvoice($order, ['amount' => 120, 'method' => 'instapay', 'payment_reference' => 'REF-9'])->assertStatus(201);
+
+        $receipt = CustomerReceipt::sole();
+        $this->assertSame('120.00', $receipt->amount);
+        $this->assertSame('0.00', $receipt->credit_amount);
+        $this->assertSame('instapay', $receipt->method);
+        $this->assertSame('REF-9', $receipt->payment_reference);
+        $this->assertSame('invoice', $receipt->source);
+        $this->assertSame($this->store->id, $receipt->store_id);
+        $this->assertSame($this->admin->id, $receipt->user_id);
+        $this->assertSame([$order->id], $receipt->payments->pluck('order_id')->all());
+        $this->assertAddsUp($receipt);
+    }
+
+    public function test_paying_too_much_on_an_invoice_is_still_one_receipt(): void
+    {
+        $older  = $this->unpaidOrder($this->customer, 200);
+        $chosen = $this->unpaidOrder($this->customer, 250);
+
+        $this->payInvoice($chosen, ['amount' => 500, 'paid_on' => '2026-12-18'])->assertStatus(201);
+
+        $receipt = CustomerReceipt::sole();
+        $this->assertSame('500.00', $receipt->amount);
+        $this->assertSame('50.00', $receipt->credit_amount);
+        $this->assertSame([$chosen->id, $older->id], $receipt->payments->pluck('order_id')->all());
+        $this->assertAddsUp($receipt);
+    }
+
+    public function test_an_invoice_payment_sent_twice_makes_one_receipt(): void
+    {
+        $order = $this->unpaidOrder($this->customer, 100);
+
+        $this->payInvoice($order, ['amount' => 130], 'invoice-key')->assertStatus(201);
+        $this->payInvoice($order, ['amount' => 130], 'invoice-key')->assertStatus(201);
+
+        $this->assertSame(1, CustomerReceipt::count());
+        $this->assertAddsUp(CustomerReceipt::sole());
+    }
+
+    public function test_a_refused_invoice_payment_leaves_no_receipt(): void
+    {
+        $walkIn = Customer::factory()->create(['tenant_id' => $this->tenant->id, 'is_walk_in' => true]);
+
+        $this->payInvoice($this->unpaidOrder($walkIn, 100), ['amount' => 150])->assertStatus(422);
+
+        $this->assertDatabaseCount('customer_receipts', 0);
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    // ── Money taken at the sale ──
+
+    private function sell(int $quantity, array $data = []): Order
+    {
+        $id = $this->actingAs($this->admin)->postJson('/api/orders', $data + [
+            'store_id'    => $this->store->id,
+            'customer_id' => $this->customer->id,
+            'order_date'  => '2026-12-19',
+            'items'       => [['product_id' => $this->product->id, 'quantity' => $quantity]],
+        ])->assertCreated()->json('id');
+
+        return Order::findOrFail($id);
+    }
+
+    public function test_a_sale_paid_at_once_makes_a_receipt(): void
+    {
+        $order = $this->sell(3, ['pay_immediately' => true, 'payment_method' => 'vodafone_cash']);
+
+        $receipt = CustomerReceipt::sole();
+        $this->assertSame('300.00', $receipt->amount);
+        $this->assertSame('0.00', $receipt->credit_amount);
+        $this->assertSame('vodafone_cash', $receipt->method);
+        $this->assertSame('sale', $receipt->source);
+        $this->assertSame($this->store->id, $receipt->store_id);
+        $this->assertSame($this->admin->id, $receipt->user_id);
+        $this->assertSame([$order->id], $receipt->payments->pluck('order_id')->all());
+        $this->assertAddsUp($receipt);
+    }
+
+    public function test_an_unpaid_sale_makes_no_receipt(): void
+    {
+        $this->sell(3);
+
+        $this->assertDatabaseCount('customer_receipts', 0);
+    }
+
+    public function test_a_sale_paid_partly_from_credit_has_a_receipt_for_the_cash_only(): void
+    {
+        $this->payAuto(['amount' => 100])->assertStatus(201);
+
+        $order = $this->sell(3, ['pay_immediately' => true]);
+
+        $receipt = CustomerReceipt::where('source', 'sale')->sole();
+        $this->assertSame('200.00', $receipt->amount);
+        $this->assertAddsUp($receipt);
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id, 'method' => 'credit', 'amount' => 100, 'receipt_id' => null,
+        ]);
+        $this->assertSame(2, CustomerReceipt::count());
+    }
+
+    public function test_a_return_that_settles_an_invoice_makes_no_receipt(): void
+    {
+        $order = $this->sell(3);
+
+        $this->actingAs($this->admin)->postJson("/api/orders/{$order->id}/returns", [
+            'items'      => [['order_item_id' => $order->items->first()->id, 'quantity' => 1]],
+            'settlement' => 'credit',
+        ])->assertCreated();
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id, 'method' => 'return_offset', 'amount' => 100, 'receipt_id' => null,
+        ]);
+        $this->assertDatabaseCount('customer_receipts', 0);
     }
 }

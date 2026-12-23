@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Customer;
+use App\Models\CustomerReceipt;
 use App\Models\CustomerReturn;
 use App\Models\Order;
 use App\Models\Payment;
@@ -295,16 +296,31 @@ if (!empty($data['pay_immediately'])) {
  $cashAmount = round($chargeAmount - ($applyAmount ?? 0), 2);
  
     if ($cashAmount > 0) {
-        
+        $method = $data['payment_method'] ?? 'cash';
+        $paidAt = now();
+
+        $receipt = CustomerReceipt::create([
+            'tenant_id'     => $order->tenant_id,
+            'store_id'      => $order->store_id,
+            'customer_id'   => $order->customer_id,
+            'user_id'       => $user->id,
+            'amount'        => $cashAmount,
+            'credit_amount' => 0,
+            'method'        => $method,
+            'paid_at'       => $paidAt,
+            'source'        => CustomerReceipt::SOURCE_SALE,
+        ]);
+
         $payment = Payment::create([
             'tenant_id'          => $order->tenant_id,
             'order_id'           => $order->id,
             'customer_id'        => $order->customer_id,
             'amount'             => $cashAmount,
-            'method'             => $data['payment_method'] ?? 'cash',
+            'method'             => $method,
             'counts_as_cash'     => true,
             'is_auto_reversible' => false,
-            'paid_at'            => now(),
+            'paid_at'            => $paidAt,
+            'receipt_id'         => $receipt->id,
         ]);
 
         $this->ledger->applyAmount([
@@ -313,6 +329,7 @@ if (!empty($data['pay_immediately'])) {
             'customer_id'    => $order->customer_id,
             'store_id'       => $order->store_id,
             'payment_id'     => $payment->id,
+            'receipt_id'     => $receipt->id,
             'amount'         => $cashAmount,
             'invoice_number' => $order->invoice_number,
             'user_id'        => $user->id,

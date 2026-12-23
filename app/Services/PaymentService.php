@@ -74,6 +74,19 @@ class PaymentService
             $excess        = max(0, round($data['amount'] - $remaining, 2));
             $paidAt        = $this->paidAtFor($data['paid_on'] ?? null);
 
+            $receipt = CustomerReceipt::create([
+                'tenant_id'         => $user->tenant_id,
+                'store_id'          => $user->store_id ?? $order->store_id,
+                'customer_id'       => $customer->id,
+                'user_id'           => $user->id,
+                'amount'            => $data['amount'],
+                'credit_amount'     => 0,
+                'method'            => $data['method'],
+                'payment_reference' => $data['payment_reference'] ?? null,
+                'paid_at'           => $paidAt,
+                'source'            => CustomerReceipt::SOURCE_INVOICE,
+            ]);
+
             $payment = Payment::create([
                 'tenant_id'   => $user->tenant_id,
                 'order_id'    => $data['order_id'],
@@ -84,6 +97,7 @@ class PaymentService
                 'is_auto_reversible' => false,
                 'payment_reference'  => $data['payment_reference'] ?? null,
                 'paid_at'     => $paidAt,
+                'receipt_id'  => $receipt->id,
             ]);
 
             $this->ledger->applyAmount([
@@ -92,6 +106,7 @@ class PaymentService
                 'customer_id' => $payment->customer_id,
                 'store_id'    => $user->store_id ?? $payment->order->store_id,
                 'payment_id'  => $payment->id,
+                'receipt_id'  => $receipt->id,
                 'amount'      => $appliedAmount,
                 'invoice_number' => $order->invoice_number,
                 'user_id'     => $user->id,
@@ -104,18 +119,22 @@ class PaymentService
                     customerId: $data['customer_id'],
                     excludeOrderId: $order->id,
                     user: $user,
+                    receiptId: $receipt->id,
                     method: $data['method'],
                     paidAt: $paidAt,
                     paymentReference: $data['payment_reference'] ?? null,
                 );
 
                 if ($leftover > 0) {
+                    $receipt->update(['credit_amount' => $leftover]);
+
                     $this->ledger->applyCreditOverPayment([
                         'tenant_id'      => $user->tenant_id,
                         'customer_id'    => $payment->customer_id,
                         'store_id'       => $user->store_id ?? $payment->order->store_id,
                         'order_id'       => $payment->order_id,
                         'payment_id'     => $payment->id,
+                        'receipt_id'     => $receipt->id,
                         'amount'         => $leftover,
                         'invoice_number' => $order->invoice_number,
                         'user_id'        => $user->id,
@@ -267,6 +286,7 @@ class PaymentService
         int $customerId,
         int $excludeOrderId,
         User $user,
+        int $receiptId,
         string $method,
         CarbonInterface $paidAt,
         ?string $paymentReference = null,
@@ -284,6 +304,7 @@ class PaymentService
                 'is_auto_reversible' => false,
                 'payment_reference'  => $paymentReference,
                 'paid_at'     => $paidAt,
+                'receipt_id'  => $receiptId,
             ]);
 
             $this->ledger->applyAmount([
@@ -292,6 +313,7 @@ class PaymentService
                 'customer_id'    => $customerId,
                 'store_id'       => $user->store_id ?? $unpaidOrder->store_id,
                 'payment_id'     => $fifoPayment->id,
+                'receipt_id'     => $receiptId,
                 'amount'         => $applyAmount,
                 'invoice_number' => $unpaidOrder->invoice_number,
                 'user_id'        => $user->id,
