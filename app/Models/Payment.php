@@ -5,11 +5,12 @@ namespace App\Models;
 use App\Models\Concerns\ScopedToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Payment extends Model
 {
     /** @use HasFactory<\Database\Factories\PaymentFactory> */
-    use HasFactory, ScopedToTenant;
+    use HasFactory, ScopedToTenant, SoftDeletes;
     protected $fillable = [
         'tenant_id',
         'order_id',

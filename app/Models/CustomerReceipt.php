@@ -4,13 +4,15 @@ namespace App\Models;
 
 use App\Models\Concerns\ScopedToTenant;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 /**
  * Money a customer handed over once. Its payments plus credit_amount always equal amount.
+ * A corrected receipt is soft-deleted with its payments, and the new one points at it.
  */
 class CustomerReceipt extends Model
 {
-    use ScopedToTenant;
+    use ScopedToTenant, SoftDeletes;
 
     const SOURCE_BALANCE = 'balance';
     const SOURCE_SHEET   = 'sheet';
@@ -28,6 +30,7 @@ class CustomerReceipt extends Model
         'payment_reference',
         'paid_at',
         'source',
+        'replaces_receipt_id',
     ];
 
     protected $casts = [

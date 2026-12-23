@@ -43,7 +43,7 @@ class PaymentService
         return DB::transaction(function () use ($data , $user) {
             $idempotency = $this->idempotency->reserve($user, $data['idempotency_key'] ?? null, 'payment.direct', $this->keyDetails($data));
             if ($idempotency?->payment_ids !== null) {
-                return Payment::findOrFail($idempotency->payment_ids[0]);
+                return Payment::withTrashed()->findOrFail($idempotency->payment_ids[0]);
             }
 
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
@@ -154,7 +154,7 @@ class PaymentService
         return DB::transaction(function () use ($data, $user) {
             $idempotency = $this->idempotency->reserve($user, $data['idempotency_key'] ?? null, 'payment.auto', $this->keyDetails($data));
             if ($idempotency?->payment_ids !== null) {
-                return Payment::whereKey($idempotency->payment_ids)->orderBy('id')->get()->all();
+                return Payment::withTrashed()->whereKey($idempotency->payment_ids)->orderBy('id')->get()->all();
             }
 
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();

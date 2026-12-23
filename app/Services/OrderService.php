@@ -333,6 +333,7 @@ if (!empty($data['pay_immediately'])) {
             'amount'         => $cashAmount,
             'invoice_number' => $order->invoice_number,
             'user_id'        => $user->id,
+            'dated_at'       => $paidAt,
         ]);
     }
 }

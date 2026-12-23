@@ -171,7 +171,7 @@ class CustomerReceiptTest extends TestCase
         $payment = $this->payment($receipt, 450);
 
         try {
-            $receipt->delete();
+            $receipt->forceDelete();
             $this->fail('The receipt was deleted.');
         } catch (QueryException) {
         }

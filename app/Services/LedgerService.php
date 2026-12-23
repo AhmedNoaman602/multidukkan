@@ -29,7 +29,7 @@ use Illuminate\Support\Collection;
 
 class LedgerService
 {
-    public const CUSTOMER_DEBIT_TYPES  = ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'];
+    public const CUSTOMER_DEBIT_TYPES  = ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT', 'RECEIPT_REVERSAL'];
     public const CUSTOMER_CREDIT_TYPES = ['PAYMENT', 'CREDIT_APPLY', 'REVERSAL'];
 
     /**
@@ -497,7 +497,8 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
             $query->where('customer_id', $customerId);
         }
 
-        return $query->orderByDesc('created_at')
+        return $query->whereNotExists(LedgerEntry::receiptReplaced())
+            ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->get(['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
     }
@@ -973,6 +974,7 @@ public function restoreCredit(array $data): LedgerEntry
         $credits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->whereIn('type', ['CREDIT_APPLY'])
+            ->whereNotExists(LedgerEntry::receiptReplaced())
             ->sum('amount');
 
         $consumed = LedgerEntry::where('tenant_id', $tenantId)

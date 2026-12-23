@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\InventoryTransaction;
+use App\Models\LedgerEntry;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\Product;
@@ -49,7 +50,8 @@ class AuditLogController extends Controller
 
         $ledgerQuery = DB::table('ledger_entries')
             ->selectRAW('id, type, amount, description, reference_type, reference_id, customer_id, "ledger" as source, null as quantity , null as product_id, null as warehouse_id, user_id, Case WHEN entity_type = "supplier" THEN entity_id ELSE null END as supplier_id, null as changes, created_at, null as batch_id, null as item_count')
-            ->where('tenant_id', $user->tenant_id);
+            ->where('tenant_id', $user->tenant_id)
+            ->whereNotExists(LedgerEntry::receiptReplaced());
 
         $applyDateRange($ledgerQuery);
 
@@ -118,7 +120,7 @@ class AuditLogController extends Controller
         $auditOrderNames = Order::whereIn('id', $auditOrderIds)->pluck('invoice_number', 'id');
 
         $auditPaymentIds = $auditRows->where('reference_type', Payment::class)->pluck('reference_id')->filter()->unique();
-        $auditPaymentNames = Payment::whereIn('id', $auditPaymentIds)
+        $auditPaymentNames = Payment::withTrashed()->whereIn('id', $auditPaymentIds)
             ->with('order:id,invoice_number')
             ->get()
             ->mapWithKeys(fn ($p) => [$p->id => $p->order?->invoice_number]);
