@@ -49,6 +49,26 @@ The daily cash sheet: many customers' payments typed on one screen and saved as 
 - **Reading:** `GET /cash-sheets` (date filters like the orders list, 10 per page, newest first) and `GET /cash-sheets/{id}` (lines + the invoices each paid). Invoices are shown **as the payment is now** (amount, `refunded_amount`, `invoice_cancelled`), while the line's `amount` / `credit_amount` stay as typed — a line that no longer adds up is not proof of an edit. `CashSheetPolicy`: admins see every store's sheets, store users only their store's.
 - Sheets are records: no edit or delete endpoint.
 
+## Receipts (`customer_receipts`, added 2026-12)
+
+A `Payment` is a piece of money on one invoice. A **receipt** is what the customer handed over once, before it was split:
+
+```
+500 cash -> receipt 500 (credit_amount 50)
+              payment 200 -> invoice 12
+              payment 250 -> invoice 15
+              CREDIT_APPLY 50
+```
+
+- **Rule:** the receipt's payments + its `credit_amount` = its `amount`, all at the same `paid_at`.
+- **Links:** nullable `receipt_id` on `payments`, `ledger_entries` (the PAYMENT and leftover CREDIT_APPLY rows) and `cash_sheet_lines`. Deleting a receipt that has any of them is refused.
+- **Who writes one** (`source`): `/payments/auto` (`balance`), each cash sheet line (`sheet`), `/payments` (`invoice`), a sale paid at once (`sale`). It is written in the same transaction as its payments, so a refused payment leaves none and a retry makes no second one.
+- **No receipt** when no money is handed over: store credit used on a sale (`method = credit`), a return offset, an opening credit.
+- A refund or a cancelled invoice does not change the receipt: it says what was received.
+- A receipt is never used to compute a balance; that stays with the ledger.
+- `source` keeps the split order: `balance` and `sheet` paid the oldest invoice first, `invoice` and `sale` paid the chosen one first.
+- Nothing reads receipts yet; editing and showing them comes next.
+
 ## Credit
 
 Credit = the store owes the customer. Enters via: overpayment leftovers (direct or auto-payment), restored credit on cancellation. There is no manual "add credit": it was removed (D23) because it lowered the balance without paying any invoice, so unpaid invoices stayed unpaid; money handed over goes through auto-payment instead (debt first, excess → credit). Past manual `CREDIT_APPLY` rows stay. Leaves via: auto-consumption at order creation (`PAYMENT` + `CREDIT_CONSUMED` pair). Balance: `LedgerService::getCreditBalance()`. Credit payments **cannot be refunded as cash** — cancel the order instead (enforced in `issueRefund`).
@@ -69,7 +89,7 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 
 - **Cap**: a payment can't be raised above itself + what its invoice still owes (422 with the maximum). Lowering is always allowed, so an invoice overpaid by an old edit can be corrected.
 - **History**: each edit that changes the amount or method writes one `audit_logs` row (old and new values, who) in the same transaction. It shows on the activity page with the invoice number.
-- Money taken off an edited payment is not moved to other invoices, and a cash sheet line keeps the amount typed on the sheet.
+- Money taken off an edited payment is not moved to other invoices, and a cash sheet line keeps the amount typed on the sheet. **The payment's receipt is not updated either**, so this edit must not be live together with receipts: it is replaced by editing the whole receipt.
 
 ## Known defects (do not silently "fix" — they're tracked)
 
@@ -79,4 +99,4 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 **Related documents**: [Ledger](ledger.md), [Order Lifecycle](../07-business-rules/order-lifecycle.md), [Financial Calculations](../07-business-rules/financial-calculations.md).
 **Future improvements**: fix the defect above; decide whether payment edits should cascade excess like direct payments do.
 **Open questions**: should refunds also be possible against credit balances (cash-out of credit) as a first-class flow? Currently only via `REFUND` after payment.
-**Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-20 (payment day + cash sheets added).
+**Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-23 (receipts added).

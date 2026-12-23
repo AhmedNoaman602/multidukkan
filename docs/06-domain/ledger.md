@@ -55,6 +55,8 @@ Append-only with exactly two edit paths (`adjustPayment`, `adjustOrderCharge`) â
 
 `reference_type` + `reference_id` point at the causing record. **Known inconsistency**: values mix conventions â€” `'order'`, `'payment'`, `'manual'`, `'opening'`, `'supplier_payment'` (strings) vs `PurchaseOrder::class` (FQCN). The `reference()` morphTo only resolves FQCN entries. Standardize when next touched; until then, query by the string each writer actually used.
 
+`receipt_id` (nullable, 2026-12) groups the `PAYMENT` and `CREDIT_APPLY` rows written for the same money received. It is a separate column, not a new `reference_type`, because the customer statement groups its rows by `reference_type`. See [Receipts](payments-and-credit.md#receipts-customer_receipts-added-2026-12).
+
 ---
 **Related documents**: [Financial Calculations](../07-business-rules/financial-calculations.md), [Payments & Credit](payments-and-credit.md), ADRs [003](../01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md)/[004](../01-architecture/decisions/ADR-004-stored-order-total.md)/[006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md).
 **Future improvements**: unify customer entries onto `entity_type`/`direction`; standardize `reference_type` to FQCN morphs.
