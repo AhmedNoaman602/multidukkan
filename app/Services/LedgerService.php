@@ -3,11 +3,13 @@
 namespace App\Services;
 use App\Models\AuditLog;
 use App\Models\Customer;
+use App\Models\CustomerReceipt;
 use App\Models\CustomerReturn;
 use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
+use App\Models\User;
 use App\Support\LocalDateRange;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -258,6 +260,23 @@ class LedgerService
             'reference_id' => $data['payment_id'],
             'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
+    }
+
+    /** Undoes a whole receipt with one opposite entry, at the moment its own entries have. */
+    public function reverseReceipt(CustomerReceipt $receipt, User $user, \DateTimeInterface $datedAt): LedgerEntry
+    {
+        return $this->createDated([
+            'tenant_id'      => $receipt->tenant_id,
+            'customer_id'    => $receipt->customer_id,
+            'store_id'       => $receipt->store_id,
+            'user_id'        => $user->id,
+            'type'           => 'RECEIPT_REVERSAL',
+            'amount'         => $receipt->amount,
+            'description'    => 'Payment corrected',
+            'reference_type' => 'customer_receipt',
+            'reference_id'   => $receipt->id,
+            'receipt_id'     => $receipt->id,
+        ], $datedAt);
     }
 
     /**
@@ -698,6 +717,19 @@ public function restoreCredit(array $data): LedgerEntry
     public function availableCredit(int $tenantId, int $customerId): float
     {
         return max(0, round(-$this->getBalance($tenantId, $customerId), 2));
+    }
+
+    /**
+     * Credit the customer still holds, also while other invoices are unpaid: what those invoices
+     * owe minus the balance. availableCredit() is 0 as soon as the customer owes more than that.
+     */
+    public function unspentCredit(int $tenantId, int $customerId): float
+    {
+        $unpaid = $this->orderPaymentTotals(
+            Order::where('orders.tenant_id', $tenantId)->where('orders.customer_id', $customerId)
+        )['unpaid'];
+
+        return max(0, round($unpaid - $this->getBalance($tenantId, $customerId), 2));
     }
 
     public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array

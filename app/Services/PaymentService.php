@@ -1,6 +1,8 @@
 <?php
 
 namespace App\Services;
+use App\Models\AuditLog;
+use App\Models\CashSheet;
 use App\Models\Payment;
 use App\Models\LedgerEntry;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +16,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 /**
  * Service for processing payments and managing their impact on the ledger.
  * 
@@ -114,16 +117,9 @@ class PaymentService
             ]);
 
             if ($excess > 0) {
-                $leftover = $this->applyFifo(
-                    excess: $excess,
-                    customerId: $data['customer_id'],
-                    excludeOrderId: $order->id,
-                    user: $user,
-                    receiptId: $receipt->id,
-                    method: $data['method'],
-                    paidAt: $paidAt,
-                    paymentReference: $data['payment_reference'] ?? null,
-                );
+                $plan     = $this->ledger->allocateOldestFirst($user->tenant_id, $customer->id, $excess, $order->id);
+                $leftover = $plan['leftover'];
+                $this->payInvoices($receipt, $plan['allocations'], $user, $paidAt);
 
                 if ($leftover > 0) {
                     $receipt->update(['credit_amount' => $leftover]);
@@ -180,7 +176,6 @@ class PaymentService
         $plan      = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, (float) $data['amount']);
         $remaining = $plan['leftover'];
         $storeId   = $user->store_id ?? ($plan['allocations'][0]['order']->store_id ?? null);
-        $payments  = [];
 
         $receipt = CustomerReceipt::create([
             'tenant_id'         => $user->tenant_id,
@@ -195,36 +190,7 @@ class PaymentService
             'source'            => $source,
         ]);
 
-        foreach ($plan['allocations'] as ['order' => $order, 'amount' => $applyAmount]) {
-            $payment = Payment::create([
-                'tenant_id'   => $user->tenant_id,
-                'order_id'    => $order->id,
-                'customer_id' => $customerId,
-                'amount'      => $applyAmount,
-                'method'      => $method,
-                'counts_as_cash'     => true,
-                'is_auto_reversible' => false,
-                'payment_reference'  => $data['payment_reference'] ?? null,
-                'paid_at'     => $paidAt,
-                'cash_sheet_line_id' => $data['cash_sheet_line_id'] ?? null,
-                'receipt_id'  => $receipt->id,
-            ]);
-
-            $this->ledger->applyAmount([
-                'tenant_id'   => $user->tenant_id,
-                'order_id'    => $order->id,
-                'customer_id' => $customerId,
-                'store_id'    => $user->store_id ?? $order->store_id,
-                'payment_id'  => $payment->id,
-                'receipt_id'  => $receipt->id,
-                'amount'      => $applyAmount,
-                'invoice_number' => $order->invoice_number,
-                'user_id'     => $user->id,
-                'dated_at'    => $paidAt,
-            ]);
-
-            $payments[] = $payment;
-        }
+        $payments = $this->payInvoices($receipt, $plan['allocations'], $user, $paidAt, $data['cash_sheet_line_id'] ?? null);
 
         if ($remaining > 0 && $customer->is_walk_in) {
             throw ValidationException::withMessages([
@@ -280,47 +246,227 @@ class PaymentService
         ] + (isset($data['paid_on']) ? ['paid_on' => $data['paid_on']] : []);
     }
 
+    /**
+     * One payment and one ledger row per invoice of the split, all with the receipt's details.
+     *
+     * @return Payment[]
+     */
+    private function payInvoices(CustomerReceipt $receipt, array $allocations, User $user, CarbonInterface $paidAt, ?int $sheetLineId = null): array
+    {
+        $payments = [];
 
-    private function applyFifo(
-        float $excess,
-        int $customerId,
-        int $excludeOrderId,
-        User $user,
-        int $receiptId,
-        string $method,
-        CarbonInterface $paidAt,
-        ?string $paymentReference = null,
-    ): float {
-        $plan = $this->ledger->allocateOldestFirst($user->tenant_id, $customerId, $excess, $excludeOrderId);
-
-        foreach ($plan['allocations'] as ['order' => $unpaidOrder, 'amount' => $applyAmount]) {
-            $fifoPayment = Payment::create([
-                'tenant_id'   => $user->tenant_id,
-                'order_id'    => $unpaidOrder->id,
-                'customer_id' => $customerId,
-                'amount'      => $applyAmount,
-                'method'      => $method,
+        foreach ($allocations as ['order' => $order, 'amount' => $amount]) {
+            $payment = Payment::create([
+                'tenant_id'          => $receipt->tenant_id,
+                'order_id'           => $order->id,
+                'customer_id'        => $receipt->customer_id,
+                'amount'             => $amount,
+                'method'             => $receipt->method,
                 'counts_as_cash'     => true,
                 'is_auto_reversible' => false,
-                'payment_reference'  => $paymentReference,
-                'paid_at'     => $paidAt,
-                'receipt_id'  => $receiptId,
+                'payment_reference'  => $receipt->payment_reference,
+                'paid_at'            => $paidAt,
+                'cash_sheet_line_id' => $sheetLineId,
+                'receipt_id'         => $receipt->id,
             ]);
 
             $this->ledger->applyAmount([
-                'tenant_id'      => $user->tenant_id,
-                'order_id'       => $unpaidOrder->id,
-                'customer_id'    => $customerId,
-                'store_id'       => $user->store_id ?? $unpaidOrder->store_id,
-                'payment_id'     => $fifoPayment->id,
-                'receipt_id'     => $receiptId,
-                'amount'         => $applyAmount,
-                'invoice_number' => $unpaidOrder->invoice_number,
+                'tenant_id'      => $receipt->tenant_id,
+                'order_id'       => $order->id,
+                'customer_id'    => $receipt->customer_id,
+                'store_id'       => $user->store_id ?? $order->store_id,
+                'payment_id'     => $payment->id,
+                'receipt_id'     => $receipt->id,
+                'amount'         => $amount,
+                'invoice_number' => $order->invoice_number,
                 'user_id'        => $user->id,
                 'dated_at'       => $paidAt,
             ]);
+
+            $payments[] = $payment;
         }
 
-        return $plan['leftover'];
+        return $payments;
+    }
+
+    /** Replaces a receipt with a corrected one: undo first, so the invoices owe again, then split. */
+    public function editReceipt(CustomerReceipt $receipt, array $data, User $user): CustomerReceipt
+    {
+        return DB::transaction(function () use ($receipt, $data, $user) {
+            $customer = Customer::where('tenant_id', $receipt->tenant_id)->whereKey($receipt->customer_id)->lockForUpdate()->firstOrFail();
+            $old      = CustomerReceipt::withTrashed()->lockForUpdate()->findOrFail($receipt->id);
+
+            $amount = round((float) $data['amount'], 2);
+            $wanted = [
+                'amount'            => number_format($amount, 2, '.', ''),
+                'method'            => $data['method'],
+                'payment_reference' => array_key_exists('payment_reference', $data) ? $data['payment_reference'] : $old->payment_reference,
+            ];
+            $current = $old->only(array_keys($wanted));
+
+            if ($old->trashed()) {
+                $replacement = CustomerReceipt::where('replaces_receipt_id', $old->id)->first();
+                if ($replacement?->only(array_keys($wanted)) !== $wanted) {
+                    throw new ConflictHttpException(__('messages.receipt_changed'));
+                }
+
+                return $replacement;
+            }
+
+            if ($current === $wanted) {
+                return $old;
+            }
+
+            $chosenId = $this->chosenInvoiceId($old);
+            $orderIds = $old->payments()->pluck('order_id')->push($chosenId)->filter();
+            $invoices = Order::withTrashed()->whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $pieces   = $old->payments()->lockForUpdate()->get();
+            $this->refuseSettledPieces($pieces, $invoices);
+
+            $usedCredit = max(0, round($old->credit_amount - $this->ledger->unspentCredit($old->tenant_id, $customer->id), 2));
+            if ($amount < $usedCredit) {
+                throw ValidationException::withMessages([
+                    'amount' => __('messages.receipt_credit_used', ['used' => number_format($usedCredit, 2, '.', '')]),
+                ]);
+            }
+
+            $paidAt = $old->ledgerEntries()->firstOrFail()->created_at;
+            $this->ledger->reverseReceipt($old, $user, $paidAt);
+            $old->payments()->delete();
+            $old->delete();
+
+            if ($current['amount'] === $wanted['amount']) {
+                $allocations = $pieces->map(fn (Payment $piece) => ['order' => $invoices[$piece->order_id], 'amount' => $piece->amount])->all();
+                $credit      = (float) $old->credit_amount;
+            } else {
+                $plan        = $this->splitAgain($customer, $invoices->get($chosenId), round($amount - $usedCredit, 2));
+                $allocations = $plan['allocations'];
+                $credit      = round($usedCredit + $plan['leftover'], 2);
+            }
+
+            $new = CustomerReceipt::create($wanted + [
+                'tenant_id'           => $old->tenant_id,
+                'store_id'            => $old->store_id,
+                'customer_id'         => $old->customer_id,
+                'user_id'             => $user->id,
+                'credit_amount'       => $credit,
+                'paid_at'             => $old->paid_at,
+                'source'              => $old->source,
+                'replaces_receipt_id' => $old->id,
+            ]);
+
+            $line     = $old->cashSheetLine;
+            $payments = $this->payInvoices($new, $allocations, $user, $paidAt, $line?->id);
+            $this->keepAsCredit($new, $credit, $payments[0] ?? null, $user, $paidAt);
+
+            if ($line !== null) {
+                $line->update([
+                    'receipt_id'    => $new->id,
+                    'amount'        => $new->amount,
+                    'credit_amount' => $new->credit_amount,
+                    'method'        => $new->method,
+                ]);
+                CashSheet::whereKey($line->cash_sheet_id)->increment('total', round($amount - $old->amount, 2));
+            }
+
+            AuditLog::create([
+                'tenant_id'      => $new->tenant_id,
+                'user_id'        => $user->id,
+                'auditable_type' => CustomerReceipt::class,
+                'auditable_id'   => $new->id,
+                'action'         => 'updated',
+                'changes'        => collect($wanted)
+                    ->reject(fn ($value, string $field) => $value === $current[$field])
+                    ->map(fn ($value, string $field) => [$current[$field], $value])
+                    ->all(),
+            ]);
+
+            return $new;
+        }, attempts: 3);
+    }
+
+    /** A refund or a cancel already settled a piece's money, so the receipt can't be split again. */
+    private function refuseSettledPieces(Collection $pieces, Collection $invoices): void
+    {
+        foreach ($pieces as $piece) {
+            $invoice = $invoices[$piece->order_id];
+
+            $message = match (true) {
+                $invoice->trashed()          => 'messages.receipt_invoice_cancelled',
+                $piece->refunded_amount > 0  => 'messages.receipt_refunded',
+                default                      => null,
+            };
+
+            if ($message !== null) {
+                throw ValidationException::withMessages(['payment' => __($message, ['invoice' => $invoice->invoice_number])]);
+            }
+        }
+    }
+
+    /** The chosen invoice first; the oldest first when none was chosen, or it was cancelled since. */
+    private function splitAgain(Customer $customer, ?Order $chosen, float $amount): array
+    {
+        $plan = match (true) {
+            $chosen === null || $chosen->trashed() => $this->ledger->allocateOldestFirst($customer->tenant_id, $customer->id, $amount),
+            (bool) $customer->is_walk_in           => $this->ledger->allocateToInvoice($chosen, $amount),
+            default                                => $this->ledger->allocateInvoiceFirst($chosen, $amount),
+        };
+
+        if ($customer->is_walk_in && $plan['leftover'] > 0) {
+            throw ValidationException::withMessages([
+                'amount' => __('messages.walk_in_overpayment', [
+                    'remaining' => number_format(round($amount - $plan['leftover'], 2), 2, '.', ''),
+                ]),
+            ]);
+        }
+
+        return $plan;
+    }
+
+    /** The statement shows the credit in one row with the payment it refers to, if it has one. */
+    private function keepAsCredit(CustomerReceipt $receipt, float $amount, ?Payment $first, User $user, CarbonInterface $paidAt): void
+    {
+        if ($amount <= 0) {
+            return;
+        }
+
+        $row = [
+            'tenant_id'   => $receipt->tenant_id,
+            'customer_id' => $receipt->customer_id,
+            'store_id'    => $receipt->store_id,
+            'receipt_id'  => $receipt->id,
+            'amount'      => $amount,
+            'user_id'     => $user->id,
+            'dated_at'    => $paidAt,
+        ];
+
+        if ($first !== null && $this->paysChosenInvoice($receipt)) {
+            $this->ledger->applyCreditOverPayment($row + [
+                'order_id'       => $first->order_id,
+                'payment_id'     => $first->id,
+                'invoice_number' => $first->order->invoice_number,
+            ]);
+        } else {
+            $this->ledger->addCredit($row + ['description' => 'Auto-payment excess credit']);
+        }
+    }
+
+    /** Read from the original receipt: a corrected one may hold only credit, with no payment to read it from. */
+    private function chosenInvoiceId(CustomerReceipt $receipt): ?int
+    {
+        if (! $this->paysChosenInvoice($receipt)) {
+            return null;
+        }
+
+        while ($receipt->replaces_receipt_id !== null) {
+            $receipt = CustomerReceipt::withTrashed()->findOrFail($receipt->replaces_receipt_id);
+        }
+
+        return $receipt->payments()->withTrashed()->value('order_id');
+    }
+
+    private function paysChosenInvoice(CustomerReceipt $receipt): bool
+    {
+        return in_array($receipt->source, [CustomerReceipt::SOURCE_INVOICE, CustomerReceipt::SOURCE_SALE], true);
     }
 }

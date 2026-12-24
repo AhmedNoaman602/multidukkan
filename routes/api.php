@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\CustomerReturnController;
 use App\Http\Controllers\Api\V1\PaymentController;
 use App\Http\Controllers\Api\V1\CashSheetController;
+use App\Http\Controllers\Api\V1\CustomerReceiptController;
 use App\Http\Controllers\Api\V1\LedgerEntryController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\CustomerController;
@@ -68,6 +69,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/payments/auto', [PaymentController::class, 'autoPayment']);
     Route::post('/payments', [PaymentController::class, 'store']);
     Route::patch('/payments/{payment}', [PaymentController::class, 'update']);
+    Route::patch('/receipts/{receipt}', [CustomerReceiptController::class, 'update'])->withTrashed();
     Route::get('/cash-sheets', [CashSheetController::class, 'index']);
     Route::get('/cash-sheets/{cashSheet}', [CashSheetController::class, 'show']);
     Route::post('/cash-sheets', [CashSheetController::class, 'store']);
