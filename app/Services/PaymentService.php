@@ -391,10 +391,10 @@ class PaymentService
         foreach ($pieces as $piece) {
             $invoice = $invoices[$piece->order_id];
 
-            $message = match (true) {
-                $invoice->trashed()          => 'messages.receipt_invoice_cancelled',
-                $piece->refunded_amount > 0  => 'messages.receipt_refunded',
-                default                      => null,
+            $message = match ($piece->setRelation('order', $invoice)->settledReason()) {
+                'cancelled' => 'messages.receipt_invoice_cancelled',
+                'refunded'  => 'messages.receipt_refunded',
+                default     => null,
             };
 
             if ($message !== null) {

@@ -304,8 +304,8 @@ class ReceiptEditTest extends TestCase
             ->assertJsonPath('data.amount', '300.00')
             ->assertJsonPath('data.credit_amount', '0.00')
             ->assertJsonPath('data.replaces_receipt_id', $old->id)
-            ->assertJsonPath('data.payments.0.invoice_number', $first->invoice_number)
-            ->assertJsonPath('data.payments.1.amount', '100.00');
+            ->assertJsonPath('data.invoices.0.invoice_number', $first->invoice_number)
+            ->assertJsonPath('data.invoices.1.amount', '100.00');
     }
 
     public function test_raising_a_payment_reaches_the_next_invoice_and_then_becomes_credit(): void

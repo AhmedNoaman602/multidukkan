@@ -68,4 +68,15 @@ class CustomerReceipt extends Model
     {
         return $this->hasOne(CashSheetLine::class, 'receipt_id');
     }
+
+    public function replaces()
+    {
+        return $this->belongsTo(self::class, 'replaces_receipt_id')->withTrashed();
+    }
+
+    /** Why it can't be corrected: one settled payment is enough. Null when it can. */
+    public function editBlocked(): ?string
+    {
+        return $this->payments->map->settledReason()->first(fn (?string $reason) => $reason !== null);
+    }
 }

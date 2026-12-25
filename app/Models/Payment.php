@@ -56,6 +56,16 @@ class Payment extends Model
         return $this->belongsTo(CustomerReceipt::class, 'receipt_id');
     }
 
+    /** Why this payment's money is already settled, so its receipt can't be split again. */
+    public function settledReason(): ?string
+    {
+        return match (true) {
+            (bool) $this->order?->trashed() => 'cancelled',
+            $this->refunded_amount > 0      => 'refunded',
+            default                         => null,
+        };
+    }
+
     public function scopeCashOnly($query)
     {
         return $query->where('counts_as_cash', true);
