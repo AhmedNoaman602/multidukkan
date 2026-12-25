@@ -46,7 +46,7 @@ Status is always derived: **unpaid → partially paid → settled** is a spectru
 | Manual total | `updateOrder` | none | Set `discount = 0`, `adjustOrderCharge(manual_total)` |
 
 Discount and manual total go through the same payment guard as item edits (fully paid → locked; partially paid → manager/admin only). A notes/`order_date`-only edit touches no money and skips the guard.
-| Payment amount/method | `PaymentService::editReceipt` | none | `RECEIPT_REVERSAL`, then new `PAYMENT` / `CREDIT_APPLY` entries ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); blocked after a refund or a cancel. The old `adjustPayment` is being removed |
+| Payment amount/method | `PaymentService::editReceipt` | none | `RECEIPT_REVERSAL`, then new `PAYMENT` / `CREDIT_APPLY` entries ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); blocked after a refund or a cancel |
 
 ⚠️ `adjustItem` currently lacks a `DB::transaction` wrapper (unlike `addItem`) — a mid-flight failure can deduct stock without updating the ledger. Known gap; wrap it when next touched.
 

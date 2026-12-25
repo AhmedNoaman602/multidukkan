@@ -55,7 +55,6 @@ Append-only. No edits, no soft deletes, no hard deletes, ever ([ADR-012](../01-a
 
 - The replaced receipt's entries stay in the ledger. `getBalance` counts them and their reversal, which cancel out.
 - A query that lists entries or sums one type must skip them with `whereNotExists(LedgerEntry::receiptReplaced())`, as the statement and `getCreditBalance` do.
-- **Until the old edit is removed:** `adjustPayment` still overwrites a `PAYMENT` entry in place. It goes when the balance page moves to receipts. Don't extend it.
 
 ## Reference columns
 

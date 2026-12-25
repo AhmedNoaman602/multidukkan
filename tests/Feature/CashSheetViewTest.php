@@ -15,7 +15,7 @@ use App\Models\Warehouse;
 use App\Models\Product;
 use App\Models\Order;
 use App\Models\OrderItem;
-use App\Models\Payment;
+use App\Models\CustomerReceipt;
 use App\Models\CashSheet;
 use App\Models\Inventory;
 use App\Services\LedgerService;
@@ -253,20 +253,22 @@ class CashSheetViewTest extends TestCase
             ->assertJsonCount(0, 'data.lines.1.invoices');
     }
 
-    public function test_the_detail_shows_a_payment_as_it_is_now_and_the_line_as_typed(): void
+    public function test_the_detail_shows_a_corrected_line_and_only_what_it_pays_now(): void
     {
-        $this->unpaidOrder($this->ali, 300);
-        $id = $this->saveSheet([$this->line($this->ali, 500)]);
+        $order = $this->unpaidOrder($this->ali, 300);
+        $id    = $this->saveSheet([$this->line($this->ali, 500)]);
 
-        app(LedgerService::class)->adjustPayment(Payment::sole(), 250, 'cash');
+        $this->patchJson('/api/receipts/'.CustomerReceipt::sole()->id, ['amount' => 250, 'method' => 'instapay'])->assertOk();
 
         $this->show($id)
             ->assertOk()
-            ->assertJsonPath('data.lines.0.amount', '500.00')
-            ->assertJsonPath('data.lines.0.credit_amount', '200.00')
-            ->assertJsonPath('data.lines.0.invoices.0.amount', '250.00')
-            ->assertJsonMissingPath('data.lines.0.invoices.0.edited')
-            ->assertJsonMissingPath('data.lines.0.changed_after_save');
+            ->assertJsonPath('data.total', '250.00')
+            ->assertJsonPath('data.lines.0.amount', '250.00')
+            ->assertJsonPath('data.lines.0.method', 'instapay')
+            ->assertJsonPath('data.lines.0.credit_amount', '0.00')
+            ->assertJsonCount(1, 'data.lines.0.invoices')
+            ->assertJsonPath('data.lines.0.invoices.0.order_id', $order->id)
+            ->assertJsonPath('data.lines.0.invoices.0.amount', '250.00');
     }
 
     public function test_a_cancelled_invoice_keeps_its_number_and_queries_do_not_grow_with_lines(): void

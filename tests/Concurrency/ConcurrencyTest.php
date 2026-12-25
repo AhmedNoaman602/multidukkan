@@ -466,46 +466,6 @@ class ConcurrencyTest extends TestCase
         $this->assertEquals(-300, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
     }
 
-    /**
-     * A cash payment of 60. The child refunds 30 and holds its transaction; meanwhile the
-     * payment is edited down to 40. adjustPayment checks "already refunded?" before its
-     * transaction, so it reads 0 and lets the edit through. (40, not lower: below 30 the
-     * database's refunded <= amount check would stop it — with a raw SQL 500.)
-     * Correct result: the edit is refused (a refunded payment can't be edited); 60 stays.
-     */
-    public function test_editing_a_payment_while_it_is_being_refunded_is_refused(): void
-    {
-        $orderId = $this->actingAs($this->user)->postJson('/api/orders', $this->saleData($this->productA) + [
-            'pay_immediately' => true,
-            'payment_method'  => 'cash',
-        ])->assertStatus(201)->json('id');
-        $paymentId = DB::table('payments')->where('order_id', $orderId)->value('id');
-
-        $child = $this->startChild([['op' => 'refund', 'data' => [
-            'customer_id'       => $this->customer->id,
-            'store_id'          => $this->store->id,
-            'amount'            => 30,
-            'method'            => 'cash',
-            'payment_id_target' => $paymentId,
-        ]]], holdSeconds: 3);
-
-        $edit = $this->actingAs($this->user)->patchJson("/api/payments/{$paymentId}", [
-            'amount' => 40,
-            'method' => 'cash',
-        ]);
-
-        $this->finish($child);
-
-        $payment = DB::table('payments')->where('id', $paymentId)->first();
-        $this->assertEquals(60, $payment->amount, 'A refunded payment must not be edited.');
-        $this->assertEquals(30, $payment->refunded_amount);
-        $this->assertEquals(60, DB::table('ledger_entries')
-            ->where('reference_type', 'payment')->where('reference_id', $paymentId)
-            ->where('type', 'PAYMENT')->value('amount'));
-
-        $this->assertSame(422, $edit->status(), 'Edit response: '.$edit->getContent());
-    }
-
     private function paidSale(Product $product, int $quantity = 1): int
     {
         return $this->actingAs($this->user)->postJson('/api/orders', array_merge($this->saleData($product), [
@@ -650,29 +610,6 @@ class ConcurrencyTest extends TestCase
         $this->assertSame(0, DB::table('payments')->where('order_id', $saleId)->where('method', 'credit')->count(),
             'The sale spent credit that the refund had already taken away.');
         $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
-    }
-
-    /**
-     * D25. Editing a payment changes the balance, so it takes the customer lock before the payment.
-     * The child holds only the customer row; the edit must queue behind it.
-     */
-    public function test_a_payment_edit_waits_for_the_customer_lock(): void
-    {
-        $edited = $this->unpaidOrder(100, now()->subDay());
-        $paymentId = $this->actingAs($this->user)->postJson('/api/payments', [
-            'order_id' => $edited->id, 'customer_id' => $this->customer->id, 'amount' => 40, 'method' => 'cash',
-        ])->assertStatus(201)->json('payment.id');
-
-        $child = $this->startChild([['op' => 'lock_customer', 'data' => ['customer_id' => $this->customer->id]]], holdSeconds: 3);
-
-        $started = microtime(true);
-        $this->actingAs($this->user)->patchJson("/api/payments/{$paymentId}", ['amount' => 30, 'method' => 'cash'])->assertOk();
-        $waited = microtime(true) - $started;
-
-        $this->finish($child);
-
-        $this->assertGreaterThanOrEqual(2.5, $waited, 'The payment edit did not wait for the customer lock.');
-        $this->assertEquals(70, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
 
     /**

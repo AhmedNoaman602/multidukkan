@@ -102,22 +102,12 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 
 **Staff switch**: while the owner has staff cash refunds turned off (`tenants.staff_cash_refunds_enabled`), store staff get 403 on this endpoint before validation (`give-cash-refund` gate in `RefundCustomerRequest::authorize`). Owners and managers are unaffected.
 
-## The old payment edit (being removed)
-
-Replaced by [Correcting a receipt](#correcting-a-receipt), and removed when the balance page moves to receipts. Don't extend it.
-
-`PATCH /payments/{p}` → `LedgerService::adjustPayment`: updates amount+method and the linked `PAYMENT` entry in place. Blocked once any refund exists on the payment.
-
-- **Cap**: a payment can't be raised above itself + what its invoice still owes (422 with the maximum). Lowering is always allowed, so an invoice overpaid by an old edit can be corrected.
-- **History**: each edit that changes the amount or method writes one `audit_logs` row (old and new values, who) in the same transaction. It shows on the activity page with the invoice number.
-- Money taken off an edited payment is not moved to other invoices, and a cash sheet line keeps the amount typed on the sheet. **The payment's receipt is not updated either**, so this edit must not be live together with receipts.
-
 ## Known defects (do not silently "fix" — they're tracked)
 
 - `processDirectPayment` throws `new \ValidationException(...)` (nonexistent root-namespace class) on the already-fully-paid path → fatals instead of a 422.
 
 ---
 **Related documents**: [Ledger](ledger.md), [Order Lifecycle](../07-business-rules/order-lifecycle.md), [Financial Calculations](../07-business-rules/financial-calculations.md).
-**Future improvements**: fix the defect above; decide whether payment edits should cascade excess like direct payments do.
+**Future improvements**: fix the defect above.
 **Open questions**: should refunds also be possible against credit balances (cash-out of credit) as a first-class flow? Currently only via `REFUND` after payment.
 **Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-25 (correcting a receipt).

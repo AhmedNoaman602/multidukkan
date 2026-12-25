@@ -650,15 +650,11 @@ what the customer owes, because the payment that used to satisfy the charge no l
 `issueRefund` performs. Duplicated logic; the request's version runs first and produces the
 user-facing message, the service's version is the actual guard.
 
-#### Adjusting a payment (`PATCH /payments/{payment}` → `LedgerService::adjustPayment`)
+#### Correcting a payment (`PATCH /receipts/{receipt}` → `PaymentService::editReceipt`)
 
-> **Being removed.** A wrong payment is now corrected through its receipt: [ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md).
-
-One of only two sanctioned in-place ledger edits (ADR-006). Blocked if the payment has any
-`refunded_amount`, or if the new amount is at or below what's already refunded. Updates the `PAYMENT`
-entry's amount and the payment row inside a transaction.
-The new amount can't be above the payment itself plus what its invoice still owes, and each real edit
-writes one `audit_logs` row with the old and new values.
+A wrong payment is undone and replaced as a whole, never edited in place. The rules are in
+[Correcting a receipt](06-domain/payments-and-credit.md#correcting-a-receipt), the reasons in
+[ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md).
 
 ### 5.5 Cancelling an order
 

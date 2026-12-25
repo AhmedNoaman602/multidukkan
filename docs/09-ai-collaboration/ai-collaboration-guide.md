@@ -25,8 +25,7 @@
 | What you'll see | Why it's intentional | Do NOT |
 |---|---|---|
 | `orders.total` stored despite old "never store total" comments/docs | Performance + `manual_total` ([ADR-004](../01-architecture/decisions/ADR-004-stored-order-total.md)) | Revert to derived totals |
-| `adjustPayment` still edits a `PAYMENT` entry in place | The old payment edit, kept only until the balance page moves to receipts ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) | Extend it or copy the pattern |
-| Statement and credit total skip some ledger entries (`receiptReplaced()`) | A corrected payment's old entries and their reversal are kept but hidden | Remove the filter, or list entries without it |
+| Statement and credit total skip some ledger entries (`receiptReplaced()`) | A corrected payment's old entries and their reversal are kept but hidden ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) | Remove the filter, or list entries without it |
 | Credit `Payment` rows hard-deleted on order cancel | They're bookkeeping artifacts; their ledger entries remain | "Fix" to soft delete |
 | PO stock receipts logged as `RETURN` type | Known quirk, disambiguated by `reference_type` | Rename types in place (breaks history) — needs a migration decision |
 | Two ledger schemas (customer `type`-based, supplier `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by | Mix idioms or "harmonize" casually |

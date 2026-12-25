@@ -93,7 +93,7 @@ Long-lived engineering docs live in [`docs/`](docs/README.md). **AI sessions mus
 - Invoices are final once created: no added items, no quantity, price, discount or `manual_total` changes (only `notes` and `order_date` stay editable). More products need a new invoice; mistakes are fixed by cancelling
 - `order_items.unit_cost_at_sale` is the line's historical cost per base unit, saved at creation under the product lock and never changed; COGS = `quantity × conversion_factor × unit_cost_at_sale` (NULL = unknown, excluded from profit)
 - Snapshot product name + price on order items at sale time
-- Ledger is append-only: never edit or delete entries. A wrong payment is undone and replaced through its receipt (`PaymentService::editReceipt`, ADR-012); other corrections append reversals. The old in-place `adjustPayment` is being removed: don't extend it
+- Ledger is append-only: never edit or delete entries. A wrong payment is undone and replaced through its receipt (`PaymentService::editReceipt`, ADR-012); other corrections append reversals
 - Inventory transactions are append-only
 - Business logic lives in Services — controllers stay thin
 - FormRequests are gatekeepers — all validation lives there

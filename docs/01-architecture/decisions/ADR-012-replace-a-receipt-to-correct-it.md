@@ -2,7 +2,7 @@
 
 **Status**: Accepted **Date**: 2026-12-25 (decided 2026-12-23) **Supersedes**: [ADR-006](ADR-006-ledger-mutability-boundaries.md)
 
-> **Transition:** `LedgerService::adjustPayment` and `PATCH /payments/{payment}` still exist in the code. They are removed when the balance page moves to receipts, and must not be live together with receipts: they change one payment without its receipt.
+> **Transition finished (2026-12-25):** the balance page corrects receipts, and `LedgerService::adjustPayment` and `PATCH /payments/{payment}` are removed. A payment saved before receipts existed has no receipt, so it can't be corrected.
 
 ## Context
 A customer hands over 500 once. The system splits it: 200 to invoice 12, 250 to invoice 15, 50 kept as credit. If the cashier meant 300, the mistake is in the 500, not in one of the pieces.
@@ -48,7 +48,7 @@ Other corrections already append and do not change: cancelling an order (`REVERS
 - **New queries must skip replaced payments.** `Payment` and `CustomerReceipt` do it through `SoftDeletes`; raw SQL needs `payments.deleted_at IS NULL`, and a query that lists ledger entries or sums one type needs `receiptReplaced()`.
 - A report printed before a correction can differ from the same report on screen afterwards. The history explains why.
 - One refunded or cancelled invoice blocks the correction of its whole receipt. Accepted for now, to keep the rule simple.
-- **For AI sessions**: do not add an edit path to the ledger, and do not extend `adjustPayment` while it still exists. A new in-place edit needs a superseding ADR.
+- **For AI sessions**: do not add an edit path to the ledger or bring back `adjustPayment`. A new in-place edit needs a superseding ADR.
 
 ---
 **Related**: [Ledger](../../06-domain/ledger.md), [Payments & Credit](../../06-domain/payments-and-credit.md), [ADR-003](ADR-003-ledger-single-source-of-truth.md). **Last reviewed**: 2026-12-25.

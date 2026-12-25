@@ -430,8 +430,8 @@ delete it or make it the single source and validate against it.
 
 ### 21. Dead `$otherPaymentsTotal`
 
-**Status**: ✅ Fixed (2026-12-22) — replaced by a real cap: an edit can't raise a payment above what its
-invoice still owes. Covered by `PaymentEditTest`.
+**Status**: ✅ Gone (2026-12-25) — `adjustPayment` itself is removed; a payment is corrected through its
+receipt (ADR-012).
 
 ### 22. `withTrashed()` on routes for non-soft-deleting models
 
@@ -482,7 +482,6 @@ was never fully built; since ADRs are immutable, they need superseding entries r
 |---|---|
 | `if ($x->tenant_id !== auth()->user()->tenant_id) return 403;` right after `$this->authorize(...)` | Deliberate defence in depth. `ExpenseController` calls it "belt-and-suspenders". |
 | `orders.total` stored despite older "never store the total" comments | ADR-004 supersedes that rule. |
-| Ledger entries edited in place by `adjustPayment` / `adjustOrderCharge` | ADR-006, the two sanctioned exceptions. |
 | Credit `Payment` rows hard-deleted on order cancel | They're bookkeeping artifacts; their ledger entries remain. |
 | Two ledger schemas (`type`-based and `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by. |
 | Arabic validation messages | The users are Arabic-speaking merchants. Do not translate. |

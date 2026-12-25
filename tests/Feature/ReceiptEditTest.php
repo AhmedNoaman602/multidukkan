@@ -24,6 +24,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -665,11 +666,13 @@ class ReceiptEditTest extends TestCase
         $this->assertRefused($receipt, ['amount' => 250], 422, __('messages.receipt_refunded', ['invoice' => $order->invoice_number]));
     }
 
-    public function test_a_cancelled_invoice_blocks_the_correction(): void
+    #[TestWith(['cash'])]
+    #[TestWith(['credit'])]
+    public function test_a_cancelled_invoice_blocks_the_correction(string $settlement): void
     {
         $sale    = $this->sell(2);
         $receipt = $this->pay(200);
-        $this->actingAs($this->admin)->postJson("/api/orders/{$sale->id}/cancel", ['settlement' => 'cash'])->assertOk();
+        $this->actingAs($this->admin)->postJson("/api/orders/{$sale->id}/cancel", ['settlement' => $settlement])->assertOk();
 
         $this->assertRefused($receipt, ['amount' => 150], 422, __('messages.receipt_invoice_cancelled', ['invoice' => $sale->invoice_number]));
     }

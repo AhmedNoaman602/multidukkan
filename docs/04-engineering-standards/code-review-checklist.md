@@ -165,7 +165,7 @@ Run this before **every pull request merge** and before accepting **every AI-gen
   *Verify*: does the diff compute any financial figure? Is the computation inside `LedgerService` (or `Order`'s three sanctioned helpers)?
 
 - [ ] 🔴 **No `update()`/`delete()` on `LedgerEntry`; corrections append** (`REVERSAL`, `REFUND`, `CREDIT_APPLY`, `RECEIPT_REVERSAL`).
-  *Why*: [ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md) — the history must explain every balance. The old `adjustPayment` is the one leftover and is being removed.
+  *Why*: [ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md) — the history must explain every balance.
   *Verify*: grep the diff for `LedgerEntry::` and `ledger_entries` writes.
 
 - [ ] 🔴 **New payment and ledger queries skip replaced receipts.**
