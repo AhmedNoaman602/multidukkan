@@ -202,7 +202,6 @@ class SupplierController extends Controller
         'supplier_name'   => $supplier->name,
         'balance'         => $ledger->getSupplierBalance($tenantId, $supplier->id),
         'available_credit' => $ledger->supplierAvailableCredit($tenantId, $supplier->id),
-        'history'         => $ledger->getHistory($tenantId, null, $supplier->id),
         'purchase_orders' => PurchaseOrderResource::collection($supplier->purchaseOrders()
         ->with(['items', 'items.product', 'supplierPayments'])
         ->orderByDesc('created_at')

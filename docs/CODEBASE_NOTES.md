@@ -303,13 +303,12 @@ but not by contract.
 | `SupplierController::summary` | all products + all POs + all payments for a supplier |
 | `SupplierController::products` | `$supplier->products()->with('inventories')->get()` |
 | `LedgerEntryController::summary` | all of a customer's orders **and** all their payments |
-| `LedgerService::getHistory` | the customer's or supplier's entire ledger, unbounded |
 | `WarehouseController::index` | all warehouses (bounded in practice — few per tenant 🟢) |
 | `UserController::index` | all users (same 🟢) |
 
-The first four grow without limit for an active customer or supplier. `getHistory` is the sharpest:
-a customer with three years of trading returns every ledger row in one response, and it is called by
-three separate endpoints (`history`, `summary`, `supplierHistory`).
+The first three grow without limit for an active customer or supplier. `LedgerService::getHistory`
+used to be the sharpest; it now returns one page of 10, only from the two `/ledger` endpoints, and
+the summaries no longer send the history.
 
 ---
 

@@ -464,7 +464,7 @@ class ReceiptEditTest extends TestCase
 
         $this->edit(CustomerReceipt::sole(), ['amount' => 250])->assertOk();
 
-        $history = $this->getJson("/api/customers/{$this->customer->id}/summary")->assertOk()->json('history');
+        $history = $this->getJson("/api/customers/{$this->customer->id}/ledger")->assertOk()->json('history');
         $this->assertSame(['PAYMENT', 'ORDER_CHARGE'], array_column($history, 'type'));
         $this->assertCount(1, LedgerEntry::pluck('created_at')->map->format('Y-m-d H:i:s.u')->unique());
     }

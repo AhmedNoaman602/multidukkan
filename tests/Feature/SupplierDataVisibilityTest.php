@@ -77,6 +77,7 @@ class SupplierDataVisibilityTest extends TestCase
             'supplier show'       => "/api/suppliers/{$this->supplier->id}",
             'supplier products'   => "/api/suppliers/{$this->supplier->id}/products",
             'supplier summary'    => "/api/suppliers/{$this->supplier->id}/summary",
+            'supplier history'    => "/api/suppliers/{$this->supplier->id}/ledger",
             'purchase order list' => '/api/purchase-orders',
             'purchase order show' => "/api/purchase-orders/{$this->purchaseOrder->id}",
             'supplier payments'   => '/api/supplier-payments',

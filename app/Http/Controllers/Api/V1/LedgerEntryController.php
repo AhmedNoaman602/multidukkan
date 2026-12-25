@@ -7,6 +7,7 @@ use App\Http\Requests\CustomerStatementRequest;
 use App\Http\Requests\SupplierStatementRequest;
 use App\Http\Resources\CustomerStatementResource;
 use App\Http\Resources\SupplierStatementResource;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\Request;
 use App\Models\Customer;
 use App\Services\CustomerStatementService;
@@ -77,7 +78,8 @@ class LedgerEntryController extends Controller
             'customer_id'   => $customer->id,
             'customer_name' => $customer->name,
             'status'        => $balance > 0 ? 'owes' : ($balance < 0 ? 'credit' : 'settled'),
-            'history' => $history,
+            'history' => $history->items(),
+            'meta'    => $this->pageMeta($history),
             'balance' => $balance,
         ], 200);
     }
@@ -94,9 +96,19 @@ class LedgerEntryController extends Controller
         'supplier_name' => $supplier->name,
         'balance'       => $balance,
         'status' => $balance > 0 ? 'owes' : 'settled',
-        'history'       => $history,
+        'history'       => $history->items(),
+        'meta'          => $this->pageMeta($history),
     ]);
 }
+
+    private function pageMeta(LengthAwarePaginator $page): array
+    {
+        return [
+            'current_page' => $page->currentPage(),
+            'last_page'    => $page->lastPage(),
+            'total'        => $page->total(),
+        ];
+    }
 
 public function summary(Customer $customer)
 {
@@ -105,7 +117,6 @@ public function summary(Customer $customer)
     $user       = auth()->user();
     $tenantId   = $user->tenant_id;
     $balance    = $this->ledger->getBalance($tenantId, $customer->id);
-    $history    = $this->ledger->getHistory($tenantId, $customer->id);
 
     $orders = $customer->orders()
     ->with('payments')
@@ -165,7 +176,6 @@ $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->cou
     ];
 })->values(),
         'payments' => $payments,
-        'history'  => $history,
     ]);
 }
 }

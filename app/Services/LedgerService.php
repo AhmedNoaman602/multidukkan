@@ -10,6 +10,7 @@ use App\Models\Payment;
 use App\Models\Order;
 use App\Models\User;
 use App\Support\LocalDateRange;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -502,9 +503,9 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
-     * Fetch ledger entry history, newest first, for a customer or a supplier under the specified tenant.
+     * One page of ledger entries, newest first, for a customer or a supplier under the specified tenant.
      */
-    public function getHistory(int $tenantId, ?int $customerId = null, ?int $supplierId = null): \Illuminate\Support\Collection
+    public function getHistory(int $tenantId, ?int $customerId = null, ?int $supplierId = null): LengthAwarePaginator
     {
         $query = LedgerEntry::where('tenant_id', $tenantId);
 
@@ -518,7 +519,7 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
         return $query->whereNotExists(LedgerEntry::receiptReplaced())
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->get(['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
+            ->paginate(10, ['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
     }
 
     /**

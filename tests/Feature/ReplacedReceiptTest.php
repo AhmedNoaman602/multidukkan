@@ -216,8 +216,9 @@ class ReplacedReceiptTest extends TestCase
         $this->replace(CustomerReceipt::sole());
         $this->pay(['amount' => 100])->assertCreated();
 
-        $history = $this->get200("/api/customers/{$this->customer->id}/summary")['history'];
-        $this->assertSame(['ORDER_CHARGE', 'PAYMENT'], collect($history)->pluck('type')->sort()->values()->all());
+        $page = $this->get200("/api/customers/{$this->customer->id}/ledger");
+        $this->assertSame(['ORDER_CHARGE', 'PAYMENT'], collect($page['history'])->pluck('type')->sort()->values()->all());
+        $this->assertSame(2, $page['meta']['total']);
 
         foreach (['/api/audit-log?source=ledger', '/api/audit-log'] as $url) {
             $rows = collect($this->get200($url)['data'])->where('source', 'ledger');
