@@ -128,6 +128,8 @@ boundary â€” and it is applied ad hoc in controllers, not by a global scope. ðŸ”
 
 ### The two sanctioned in-place edits (ADR-006)
 
+> **Superseded 2026-12-25** by [ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md): no in-place edits; a wrong payment is undone and replaced. `adjustOrderCharge` is gone and `adjustPayment` is being removed.
+
 Append-only has exactly two documented exceptions, both in `LedgerService`:
 
 | Method | Edits | Guard | Rationale |

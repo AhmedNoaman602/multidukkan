@@ -15,7 +15,7 @@ Run this before **every pull request merge** and before accepting **every AI-gen
 
 - [ ] 🔴 **The change contradicts no Accepted ADR.**
   *Why*: ADRs record decisions that were expensive to make and are expensive to reverse ([index](../01-architecture/decisions/README.md)). Silent contradiction = drift.
-  *Mistake*: "improving" stored `orders.total` back to derived (ADR-004); converting the ledger's two edit paths to append-reversals (ADR-006); adding a roles table (ADR-002).
+  *Mistake*: "improving" stored `orders.total` back to derived (ADR-004); editing a ledger entry in place (ADR-012); adding a roles table (ADR-002).
   *Verify*: for each ADR touched by this diff's subject area, does the diff comply? If not, is there a superseding ADR in this same PR?
 
 - [ ] **Business logic lives in a Service; the controller only validates, delegates, and shapes output.**
@@ -164,9 +164,14 @@ Run this before **every pull request merge** and before accepting **every AI-gen
   *Mistake*: `order.total - payments` anywhere; re-deriving credit as a sum in a report query.
   *Verify*: does the diff compute any financial figure? Is the computation inside `LedgerService` (or `Order`'s three sanctioned helpers)?
 
-- [ ] 🔴 **No `update()`/`delete()` on `LedgerEntry` outside `adjustPayment`/`adjustOrderCharge`; corrections otherwise append** (`REVERSAL`, `REFUND`, `CREDIT_APPLY`).
-  *Why*: [ADR-006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md) — auditability with exactly two sanctioned exceptions.
+- [ ] 🔴 **No `update()`/`delete()` on `LedgerEntry`; corrections append** (`REVERSAL`, `REFUND`, `CREDIT_APPLY`, `RECEIPT_REVERSAL`).
+  *Why*: [ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md) — the history must explain every balance. The old `adjustPayment` is the one leftover and is being removed.
   *Verify*: grep the diff for `LedgerEntry::` and `ledger_entries` writes.
+
+- [ ] 🔴 **New payment and ledger queries skip replaced receipts.**
+  *Why*: a corrected payment's old rows are kept (ADR-012); counting them shows money that was never received.
+  *Mistake*: raw SQL on `payments` without `deleted_at IS NULL`; summing one ledger type without `LedgerEntry::receiptReplaced()`.
+  *Verify*: test the new number on a customer whose payment was corrected.
 
 - [ ] 🔴 **No `inventory.quantity` mutation outside `InventoryService`; every mutation logs an `inventory_transactions` row; quantities in base units.**
   *Why*: state and history must move together or stock counts become unfalsifiable.

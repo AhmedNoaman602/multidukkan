@@ -45,9 +45,9 @@ The daily cash sheet: many customers' payments typed on one screen and saved as 
 
 - **One request, one transaction, one Idempotency-Key** (`CashSheetService`): every line is saved or none is. Each line runs the same logic as `/payments/auto` (`PaymentService::applyAuto`, oldest-first, leftover → credit). All customers on the sheet are locked first **in id order**, so two sheets can't deadlock. A refused line answers 422 on `lines.N.*`.
 - `sheet_date` = the payment day of every line (same `PaymentDate` rule). Up to 200 lines; the same customer may appear twice.
-- **Tables:** `cash_sheets` (tenant, store, user, `sheet_date`, `total`) and `cash_sheet_lines` (customer, amount, method, position, `credit_amount`). `payments.cash_sheet_line_id` links each payment a line made. `credit_amount` is stored as a number at save time, so a later edit or refund can't change what a past sheet says went to credit. `idempotency_keys.cash_sheet_id` lets a retry of an all-credit sheet (no payment rows) still find its sheet.
-- **Reading:** `GET /cash-sheets` (date filters like the orders list, 10 per page, newest first) and `GET /cash-sheets/{id}` (lines + the invoices each paid). Invoices are shown **as the payment is now** (amount, `refunded_amount`, `invoice_cancelled`), while the line's `amount` / `credit_amount` stay as typed — a line that no longer adds up is not proof of an edit. `CashSheetPolicy`: admins see every store's sheets, store users only their store's.
-- Sheets are records: no edit or delete endpoint.
+- **Tables:** `cash_sheets` (tenant, store, user, `sheet_date`, `total`) and `cash_sheet_lines` (customer, amount, method, position, `credit_amount`). `payments.cash_sheet_line_id` links each payment a line made. `credit_amount` is stored as a number, so a later refund can't change what a past sheet says went to credit; only correcting the line's receipt does. `idempotency_keys.cash_sheet_id` lets a retry of an all-credit sheet (no payment rows) still find its sheet.
+- **Reading:** `GET /cash-sheets` (date filters like the orders list, 10 per page, newest first) and `GET /cash-sheets/{id}` (lines + the invoices each paid). Invoices are shown **as the payment is now** (amount, `refunded_amount`, `invoice_cancelled`), while the line's `amount` / `credit_amount` change only when its receipt is corrected. `CashSheetPolicy`: admins see every store's sheets, store users only their store's.
+- Sheets have no edit or delete endpoint of their own. Correcting a line's receipt updates the line and the sheet's total ([Correcting a receipt](#correcting-a-receipt)).
 
 ## Receipts (`customer_receipts`, added 2026-12)
 
@@ -67,7 +67,26 @@ A `Payment` is a piece of money on one invoice. A **receipt** is what the custom
 - A refund or a cancelled invoice does not change the receipt: it says what was received.
 - A receipt is never used to compute a balance; that stays with the ledger.
 - `source` keeps the split order: `balance` and `sheet` paid the oldest invoice first, `invoice` and `sale` paid the chosen one first.
-- Nothing reads receipts yet; editing and showing them comes next.
+- No screen shows receipts yet; the balance page comes next.
+
+### Correcting a receipt
+
+`PATCH /receipts/{receipt}` (amount, method, reference; tenant admins only) → `PaymentService::editReceipt`. The old receipt is undone and a new one replaces it, in one transaction ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)):
+
+```
+before   receipt A 500   200 -> invoice 12, 250 -> invoice 15, 50 credit
+edit     500 to 300
+after    receipt A       soft-deleted with its payments, RECEIPT_REVERSAL 500
+         receipt B 300   200 -> invoice 12, 100 -> invoice 15   (replaces_receipt_id = A)
+```
+
+- **Split:** in the order of `source`, as above. The chosen invoice is read from the original receipt. If only the method or the reference changes, the same pieces are copied and no money moves.
+- **Kept:** the day the money was received, the store, the customer and the `source`. `user_id` is who corrected it.
+- **Spent credit stays:** if 30 of the 50 credit was already used, 30 stays as credit and the rest is split. Below 30 is refused.
+- **Refused (422)** when a piece was refunded or its invoice was cancelled. A walk-in payment made on one invoice (`invoice`, `sale`) can't go above what that invoice owes.
+- **Two people at once:** the same correction sent twice is saved once; a different one on an already replaced receipt answers 409. Refunding a replaced payment answers 422 and asks to reload.
+- **Cash sheet:** the line points to the new receipt and takes its amount, method and credit, and the sheet's total changes by the difference.
+- **History:** one `audit_logs` row with the old and new values.
 
 ## Credit
 
@@ -83,13 +102,15 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 
 **Staff switch**: while the owner has staff cash refunds turned off (`tenants.staff_cash_refunds_enabled`), store staff get 403 on this endpoint before validation (`give-cash-refund` gate in `RefundCustomerRequest::authorize`). Owners and managers are unaffected.
 
-## Editing payments
+## The old payment edit (being removed)
 
-`PATCH /payments/{p}` → `LedgerService::adjustPayment`: updates amount+method and the linked `PAYMENT` entry in place ([ADR-006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md)). Blocked once any refund exists on the payment.
+Replaced by [Correcting a receipt](#correcting-a-receipt), and removed when the balance page moves to receipts. Don't extend it.
+
+`PATCH /payments/{p}` → `LedgerService::adjustPayment`: updates amount+method and the linked `PAYMENT` entry in place. Blocked once any refund exists on the payment.
 
 - **Cap**: a payment can't be raised above itself + what its invoice still owes (422 with the maximum). Lowering is always allowed, so an invoice overpaid by an old edit can be corrected.
 - **History**: each edit that changes the amount or method writes one `audit_logs` row (old and new values, who) in the same transaction. It shows on the activity page with the invoice number.
-- Money taken off an edited payment is not moved to other invoices, and a cash sheet line keeps the amount typed on the sheet. **The payment's receipt is not updated either**, so this edit must not be live together with receipts: it is replaced by editing the whole receipt.
+- Money taken off an edited payment is not moved to other invoices, and a cash sheet line keeps the amount typed on the sheet. **The payment's receipt is not updated either**, so this edit must not be live together with receipts.
 
 ## Known defects (do not silently "fix" — they're tracked)
 
@@ -99,4 +120,4 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 **Related documents**: [Ledger](ledger.md), [Order Lifecycle](../07-business-rules/order-lifecycle.md), [Financial Calculations](../07-business-rules/financial-calculations.md).
 **Future improvements**: fix the defect above; decide whether payment edits should cascade excess like direct payments do.
 **Open questions**: should refunds also be possible against credit balances (cash-out of credit) as a first-class flow? Currently only via `REFUND` after payment.
-**Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-23 (receipts added).
+**Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-25 (correcting a receipt).

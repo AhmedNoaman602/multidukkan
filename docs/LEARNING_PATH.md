@@ -217,13 +217,13 @@ check. (Answer: 1 order + 2 order_items + 2 inventory updates + 2 inventory_tran
 - `app/Services/LedgerService.php` — the whole file
 - `app/Models/LedgerEntry.php`
 - [`06-domain/ledger.md`](06-domain/ledger.md), [`ADR-003`](01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md),
-  [`ADR-006`](01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md)
+  [`ADR-012`](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)
 - `tests/Feature/LedgerTest.php`, `tests/Feature/BalanceVerificationTest.php`
 
 **Understand**:
 - The ten entry types and which side of the balance each falls on — and *why* each one falls there.
 - Why `REFUND` is a **debit** (this trips everyone up).
-- Why append-only, and the two sanctioned exceptions.
+- Why append-only, and how a wrong payment is undone and replaced instead of edited.
 - The two schemas in one table (customer `type`-based vs supplier `direction`-based).
 
 **Answer without looking:**

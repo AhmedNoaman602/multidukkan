@@ -1,6 +1,6 @@
 # ADR-006: Ledger is append-only, with two narrow, deliberate edit exceptions
 
-**Status**: Accepted, amended 2026-11-23 **Date**: recorded 2026-07-08
+**Status**: Superseded by [ADR-012](ADR-012-replace-a-receipt-to-correct-it.md) (2026-12-25) **Date**: recorded 2026-07-08, amended 2026-11-23
 **Amends**: the original rule "Ledger is append-only — never edit, only add reversals".
 
 > **Amendment (2026-11-23): one edit path remains.** Invoices are final once created: no items added, no quantity, price, discount or `manual_total` changes afterwards. `adjustOrderCharge` lost its last caller and was removed, so `ORDER_CHARGE` entries are never edited. `adjustPayment` is the only sanctioned in-place edit. Order corrections go through cancellation (a `REVERSAL`) and a new invoice. The original text below is kept for history.

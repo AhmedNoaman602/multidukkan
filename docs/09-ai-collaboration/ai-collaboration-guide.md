@@ -13,7 +13,7 @@
 
 1. **No financial math outside `LedgerService`.** Need a balance/debt/credit number? Call `getBalance` / `getBalancesForCustomers` / `getSupplierBalance` / `getBalancesForSuppliers` / `getCreditBalance`. Missing method → add it to `LedgerService`, never inline. ([ADR-003](../01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md) — born from a real production bug.)
 2. **Never write `orders.total` directly** after creation — only via `LedgerService::adjustOrderCharge`. Never store an order *status*. ([ADR-004](../01-architecture/decisions/ADR-004-stored-order-total.md))
-3. **Never `update()`/`delete()` a `LedgerEntry`** outside the two sanctioned methods (`adjustPayment`, `adjustOrderCharge`). Corrections append (`REVERSAL`, `REFUND`, `CREDIT_APPLY`). ([ADR-006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md))
+3. **Never `update()`/`delete()` a `LedgerEntry`.** Corrections append (`REVERSAL`, `REFUND`, `CREDIT_APPLY`, `RECEIPT_REVERSAL`); a wrong payment is replaced through its receipt. ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md))
 4. **Never mutate `inventory.quantity`** outside `InventoryService`; every mutation logs an `inventory_transactions` row. Base units only.
 5. **Scope `tenant_id` explicitly anyway.** The `ScopedToTenant` global scope (15 models) filters reads and stamps writes, but it resolves the tenant from `auth()->user()` and **no-ops when nobody is authenticated** — console commands, queued jobs and seeders get no protection from it. `User` does not use the trait at all. Treat the scope as a safety net, not the plan: foreign IDs in input → `BelongsToTenant` rule; loads in services → re-verify and fail loudly.
 6. **`DB::transaction` around anything touching ≥2 of** {orders, payments, ledger_entries, inventory}.
@@ -25,7 +25,8 @@
 | What you'll see | Why it's intentional | Do NOT |
 |---|---|---|
 | `orders.total` stored despite old "never store total" comments/docs | Performance + `manual_total` ([ADR-004](../01-architecture/decisions/ADR-004-stored-order-total.md)) | Revert to derived totals |
-| Ledger entries edited in `adjustPayment`/`adjustOrderCharge` | Statement readability for typo-corrections ([ADR-006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md)) | Convert to reversal-append without a superseding ADR |
+| `adjustPayment` still edits a `PAYMENT` entry in place | The old payment edit, kept only until the balance page moves to receipts ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) | Extend it or copy the pattern |
+| Statement and credit total skip some ledger entries (`receiptReplaced()`) | A corrected payment's old entries and their reversal are kept but hidden | Remove the filter, or list entries without it |
 | Credit `Payment` rows hard-deleted on order cancel | They're bookkeeping artifacts; their ledger entries remain | "Fix" to soft delete |
 | PO stock receipts logged as `RETURN` type | Known quirk, disambiguated by `reference_type` | Rename types in place (breaks history) — needs a migration decision |
 | Two ledger schemas (customer `type`-based, supplier `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by | Mix idioms or "harmonize" casually |

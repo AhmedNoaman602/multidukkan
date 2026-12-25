@@ -652,6 +652,8 @@ user-facing message, the service's version is the actual guard.
 
 #### Adjusting a payment (`PATCH /payments/{payment}` → `LedgerService::adjustPayment`)
 
+> **Being removed.** A wrong payment is now corrected through its receipt: [ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md).
+
 One of only two sanctioned in-place ledger edits (ADR-006). Blocked if the payment has any
 `refunded_amount`, or if the new amount is at or below what's already refunded. Updates the `PAYMENT`
 entry's amount and the payment row inside a transaction.

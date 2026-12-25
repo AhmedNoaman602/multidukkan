@@ -25,6 +25,7 @@ Do not mix idioms: customer entries don't use `direction`; supplier math doesn't
 | `REVERSAL` | credit | `reverseOrder` | Order cancelled — cash portion of the charge undone |
 | `REFUND` | debit | `issueRefund` | Cash handed back to the customer |
 | `CREDIT_PAYOUT` | debit | `payOutCredit` (cash cancel), `payOutReturn` (cash return) | Customer credit paid out in cash; no `payments` row |
+| `RECEIPT_REVERSAL` | debit | `reverseReceipt` | A wrong payment undone in full, before the corrected one is written |
 
 Opening balances (moving in from a previous program) write only existing types: an old debt is an item-less `orders` row (`kind = opening`, `OB-NNN`) charged with `ORDER_CHARGE`; an old credit is one `CREDIT_APPLY` with `reference_type = opening`, `created_at` = the eve of go-live. A customer gets one or the other, and only before any real activity (`OpeningBalanceService`). Suppliers follow the same rule: an old debt is an item-less `purchase_orders` row (`kind = opening`, `POB-NNN`) charged with `PURCHASE_CHARGE`; an old credit is one `SUPPLIER_OPENING_CREDIT` (credit side, `reference_type = opening`, written by `supplierOpeningCredit`), the only opening that needed a new type, because no existing supplier type means "credit with no money moved".
 
@@ -37,10 +38,11 @@ Customer returns write only existing types: `PAYMENT` for each invoice a return 
 ## The balance formulas (documented; the code in `LedgerService` is authoritative)
 
 ```
-customer_balance = Σ(ORDER_CHARGE, CREDIT_CONSUMED, REFUND) − Σ(PAYMENT, CREDIT_APPLY, REVERSAL)
+customer_balance = Σ(ORDER_CHARGE, CREDIT_CONSUMED, REFUND, CREDIT_PAYOUT, RECEIPT_REVERSAL)
+                   − Σ(PAYMENT, CREDIT_APPLY, REVERSAL)
                    > 0 → customer owes store; < 0 → store owes customer (credit line)
 
-customer_credit  = max(0, Σ CREDIT_APPLY − Σ CREDIT_CONSUMED)
+customer_credit  = max(0, Σ CREDIT_APPLY of receipts not replaced − Σ(CREDIT_CONSUMED, CREDIT_PAYOUT))
 
 supplier_balance = Σ(direction=debit) − Σ(direction=credit)   > 0 → tenant owes supplier
 ```
@@ -49,7 +51,11 @@ Why `REFUND` is a debit: refunding cash reduces what the store owes the customer
 
 ## Mutability
 
-Append-only with exactly two edit paths (`adjustPayment`, `adjustOrderCharge`) — boundaries and rationale in [ADR-006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md). No soft deletes, no hard deletes, ever.
+Append-only. No edits, no soft deletes, no hard deletes, ever ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)). A wrong payment is undone with one `RECEIPT_REVERSAL` and written again.
+
+- The replaced receipt's entries stay in the ledger. `getBalance` counts them and their reversal, which cancel out.
+- A query that lists entries or sums one type must skip them with `whereNotExists(LedgerEntry::receiptReplaced())`, as the statement and `getCreditBalance` do.
+- **Until the old edit is removed:** `adjustPayment` still overwrites a `PAYMENT` entry in place. It goes when the balance page moves to receipts. Don't extend it.
 
 ## Reference columns
 
@@ -58,7 +64,7 @@ Append-only with exactly two edit paths (`adjustPayment`, `adjustOrderCharge`) �
 `receipt_id` (nullable, 2026-12) groups the `PAYMENT` and `CREDIT_APPLY` rows written for the same money received. It is a separate column, not a new `reference_type`, because the customer statement groups its rows by `reference_type`. See [Receipts](payments-and-credit.md#receipts-customer_receipts-added-2026-12).
 
 ---
-**Related documents**: [Financial Calculations](../07-business-rules/financial-calculations.md), [Payments & Credit](payments-and-credit.md), ADRs [003](../01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md)/[004](../01-architecture/decisions/ADR-004-stored-order-total.md)/[006](../01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md).
+**Related documents**: [Financial Calculations](../07-business-rules/financial-calculations.md), [Payments & Credit](payments-and-credit.md), ADRs [003](../01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md)/[004](../01-architecture/decisions/ADR-004-stored-order-total.md)/[012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md).
 **Future improvements**: unify customer entries onto `entity_type`/`direction`; standardize `reference_type` to FQCN morphs.
 **Open questions**: store-level ledger filtering (`store_id` nullable since 2026-03-28) — is per-store P&L a requirement?
-**Last review checklist**: [ ] type table matches `LedgerEntry::TYPES` and enum migrations, [ ] formulas match `LedgerService`. Last reviewed: 2026-07-08.
+**Last review checklist**: [ ] type table matches `LedgerEntry::TYPES` and enum migrations, [ ] formulas match `LedgerService`. Last reviewed: 2026-12-25.

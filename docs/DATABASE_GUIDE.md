@@ -209,7 +209,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Common** | `user_id?` SET NULL, `type` ENUM, `amount` DECIMAL(10,2), `description?`, `reference_type?` (string), `reference_id?` (string) |
 | **Timestamps** | `datetimes(6)` — microsecond precision, required for feed ordering |
 | **Indexes** | `(tenant_id, customer_id)`, `(tenant_id, created_at)` |
-| **Lifecycle** | **Append-only**, with exactly two sanctioned in-place edits (ADR-006): `adjustPayment` and `adjustOrderCharge` |
+| **Lifecycle** | **Append-only** ([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)). The old in-place `adjustPayment` is being removed |
 | **Deletion** | **Never** by application code |
 | **`type` enum (DB)** | `ORDER_CHARGE`, `PAYMENT`, `CREDIT_APPLY`, `CREDIT_CONSUMED`, `REVERSAL`, `PURCHASE_CHARGE`, `PURCHASE_REVERSAL`, `SUPPLIER_PAYMENT`, `REFUND`, `SUPPLIER_PAYMENT_REVERSAL` |
 
@@ -432,7 +432,7 @@ ledger × customer_id / created_at, products × name, customers × name / phone)
 | `purchase_order_items`² | `orders` (narrowly) | `expenses.created_by_name` |
 | | `payments` (`refunded_amount`) | `products.opening_quantity` |
 
-¹ except the two ADR-006 correction paths · ² no edit endpoint exists, but nothing enforces it
+¹ except the old `adjustPayment`, which is being removed (ADR-012) · ² no edit endpoint exists, but nothing enforces it
 
 ### Leftover SQLite portability code
 
