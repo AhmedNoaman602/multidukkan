@@ -299,7 +299,9 @@ class ReceiptListTest extends TestCase
         $this->assertSame([$fifty->id], $this->found('50'));
         $this->assertSame([$fifty->id], $this->found('50.00'));
         $this->assertSame([$piastres->id], $this->found('50.5'));
+        $this->assertSame([$piastres->id], $this->found('50٫5'));
         $this->assertSame([$large->id], $this->found('1,350.00'));
+        $this->assertSame([$large->id], $this->found('1٬350٫00'));
         $this->assertSame([], $this->found('150'));
     }
 

@@ -27,7 +27,7 @@ class CustomerReceiptController extends Controller
         $this->authorize('view', $customer);
 
         $search = $request->validated('search');
-        $amount = str_replace(',', '', $search ?? '');
+        $amount = strtr($search ?? '', [',' => '', '٬' => '', '٫' => '.']);
 
         $receipts = CustomerReceipt::where('customer_id', $customer->id)
             ->when(filled($search), fn ($q) => $q->where(fn ($w) => $w
