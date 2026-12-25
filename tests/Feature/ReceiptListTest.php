@@ -96,10 +96,17 @@ class ReceiptListTest extends TestCase
             ->assertOk()->json('data');
     }
 
-    private function list(?User $as = null, int $page = 1): TestResponse
+    private function list(?User $as = null, int $page = 1, ?string $search = null): TestResponse
     {
+        $query = http_build_query(['page' => $page, 'search' => $search]);
+
         return $this->actingAs($as ?? $this->admin)
-            ->getJson("/api/customers/{$this->customer->id}/receipts?page={$page}");
+            ->getJson("/api/customers/{$this->customer->id}/receipts?{$query}");
+    }
+
+    private function found(string $search): array
+    {
+        return $this->list(search: $search)->assertOk()->json('data.*.id');
     }
 
     public function test_money_split_over_two_invoices_is_one_row(): void
@@ -236,6 +243,7 @@ class ReceiptListTest extends TestCase
             ->assertJsonPath('data.0.edit_blocked', 'cancelled')
             ->assertJsonPath('data.0.invoices.0.invoice_number', $number)
             ->assertJsonPath('data.0.invoices.0.invoice_cancelled', true);
+        $this->assertSame([$receipt->id], $this->found($number));
         $this->patchJson("/api/receipts/{$receipt->id}", ['amount' => 150, 'method' => 'cash'])->assertStatus(422);
     }
 
@@ -263,6 +271,67 @@ class ReceiptListTest extends TestCase
             'tenant_id' => Tenant::factory()->create()->id, 'role' => 'tenant_admin', 'store_id' => null,
         ]);
         $this->list($stranger)->assertNotFound();
+    }
+
+    public function test_search_finds_a_payment_by_reference_or_by_any_invoice_it_paid(): void
+    {
+        $first  = $this->invoice(200);
+        $second = $this->invoice(250);
+        $split  = $this->pay(450, ['method' => 'instapay', 'payment_reference' => 'REF-8841']);
+        $credit = $this->pay(70);
+
+        $this->assertSame([$split->id], $this->found('884'));
+        $this->assertSame([$split->id], $this->found($first->invoice_number));
+        $this->assertSame([$split->id], $this->found($second->invoice_number));
+        $this->assertSame([$split->id], $this->found('INV-T'));
+        $this->assertSame([], $this->found('nothing like this'));
+        $this->assertSame([$credit->id, $split->id], $this->found(''));
+    }
+
+    public function test_search_matches_the_whole_amount_only(): void
+    {
+        $this->invoice(200);
+        $fifty    = $this->pay(50);
+        $large    = $this->pay(1350);
+        $piastres = $this->pay(50.5);
+        $this->pay(500);
+
+        $this->assertSame([$fifty->id], $this->found('50'));
+        $this->assertSame([$fifty->id], $this->found('50.00'));
+        $this->assertSame([$piastres->id], $this->found('50.5'));
+        $this->assertSame([$large->id], $this->found('1,350.00'));
+        $this->assertSame([], $this->found('150'));
+    }
+
+    public function test_search_leaves_out_replaced_payments_and_other_customers(): void
+    {
+        $old   = $this->pay(150, ['payment_reference' => 'REF-1']);
+        $saved = $this->correct($old, ['amount' => 120, 'payment_reference' => 'REF-2']);
+        $other = Customer::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->pay(120, ['customer_id' => $other->id, 'payment_reference' => 'REF-2']);
+
+        $this->assertSame([], $this->found('REF-1'));
+        $this->assertSame([], $this->found('150'));
+        $this->assertSame([$saved['id']], $this->found('REF-2'));
+        $this->assertSame([$saved['id']], $this->found('120'));
+    }
+
+    public function test_search_pages_count_only_the_matches(): void
+    {
+        for ($i = 0; $i < 11; $i++) {
+            $this->pay(20);
+            $this->pay(30);
+        }
+
+        $this->list(search: '20')->assertOk()->assertJsonCount(10, 'data')
+            ->assertJsonPath('meta', ['current_page' => 1, 'last_page' => 2, 'total' => 11]);
+        $this->list(page: 2, search: '20')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.amount', '20.00');
+    }
+
+    public function test_a_search_that_is_too_long_is_refused(): void
+    {
+        $this->list(search: str_repeat('a', 101))->assertStatus(422)->assertJsonValidationErrors('search');
     }
 
     public function test_more_payments_do_not_need_more_queries(): void

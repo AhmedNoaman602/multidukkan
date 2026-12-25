@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ListReceiptsRequest;
 use App\Http\Requests\UpdateReceiptRequest;
 use App\Http\Resources\CustomerReceiptResource;
 use App\Models\Customer;
@@ -21,11 +22,18 @@ class CustomerReceiptController extends Controller
 
     public function __construct(protected PaymentService $payments) {}
 
-    public function index(Customer $customer): JsonResponse
+    public function index(ListReceiptsRequest $request, Customer $customer): JsonResponse
     {
         $this->authorize('view', $customer);
 
+        $search = $request->validated('search');
+        $amount = str_replace(',', '', $search ?? '');
+
         $receipts = CustomerReceipt::where('customer_id', $customer->id)
+            ->when(filled($search), fn ($q) => $q->where(fn ($w) => $w
+                ->where('payment_reference', 'like', "%{$search}%")
+                ->orWhereHas('payments.order', fn ($o) => $o->where('invoice_number', 'like', "%{$search}%"))
+                ->when(is_numeric($amount), fn ($a) => $a->orWhere('amount', $amount))))
             ->with(self::DETAILS)
             ->orderByDesc('paid_at')
             ->orderByDesc('id')
