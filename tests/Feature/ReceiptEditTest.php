@@ -19,9 +19,12 @@ use App\Models\Warehouse;
 use App\Services\LedgerService;
 use App\Support\LocalDateRange;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 // Correcting the money a customer handed over: the old receipt is undone, the new amount is split
@@ -185,6 +188,82 @@ class ReceiptEditTest extends TestCase
         }
 
         $this->assertSame($before, $this->moneyTables());
+    }
+
+    private function statement(Customer $customer, string $from = '2026-12-01', string $to = '2026-12-31'): array
+    {
+        return $this->actingAs($this->admin)
+            ->getJson("/api/customers/{$customer->id}/statement?from={$from}&to={$to}")
+            ->assertOk()->json('data');
+    }
+
+    /** What the owner sees for a customer, without the names and numbers that differ between two of them. */
+    private function accountOf(Customer $customer): array
+    {
+        $statement = $this->statement($customer);
+
+        return [
+            'balance'  => $this->balance($customer),
+            'invoices' => Order::where('customer_id', $customer->id)->orderBy('id')->get()
+                ->map(fn (Order $order) => round($order->total - $order->payments()->sum('amount'), 2))->all(),
+            'rows'     => collect($statement['rows'])->map(fn (array $row) => Arr::except($row, 'document'))->all(),
+            'totals'   => $statement['totals'],
+            'closing'  => $statement['closing'],
+        ];
+    }
+
+    // ── The result is what paying the right amount would have given ──
+
+    public static function corrections(): array
+    {
+        return [
+            'balance page, lowered'   => ['balance', 600, 400],
+            'balance page, raised'    => ['balance', 150, 600],
+            'cash sheet, lowered'     => ['sheet', 600, 400],
+            'cash sheet, raised'      => ['sheet', 150, 600],
+            'chosen invoice, lowered' => ['invoice', 600, 400],
+            'chosen invoice, raised'  => ['invoice', 150, 600],
+        ];
+    }
+
+    #[DataProvider('corrections')]
+    public function test_a_corrected_payment_equals_one_that_was_right_from_the_start(string $source, float $wrong, float $right): void
+    {
+        $collected = fn () => $this->getJson('/api/reports/daily?from=2026-12-19&to=2026-12-19')->assertOk()->json('summary.net_cash');
+
+        // Two invoices, 200 and 300; the chosen one is the newer.
+        $payFrom = function (Customer $customer, float $amount) use ($source): CustomerReceipt {
+            $this->sell(2, ['customer_id' => $customer->id]);
+            $newer = $this->sell(3, ['customer_id' => $customer->id]);
+
+            if ($source === 'invoice') {
+                return $this->payInvoice($newer, $amount);
+            }
+            if ($source === 'balance') {
+                return $this->pay($amount, ['customer_id' => $customer->id]);
+            }
+
+            $this->actingAs($this->admin)->postJson('/api/cash-sheets', ['lines' => [
+                ['customer_id' => $customer->id, 'amount' => $amount, 'method' => 'cash'],
+            ]])->assertCreated();
+
+            return CustomerReceipt::latest('id')->first();
+        };
+
+        $corrected = $this->customer;
+        $old       = $payFrom($corrected, $wrong);
+        $this->assertSame($source, $old->source);
+        $this->edit($old, ['amount' => $right])->assertOk();
+        $cashAfterCorrection = $collected();
+
+        $rightAway = Customer::factory()->create(['tenant_id' => $this->tenant->id]);
+        $payFrom($rightAway, $right);
+
+        $this->assertEquals($this->accountOf($rightAway), $this->accountOf($corrected));
+        $this->assertEquals(500 - $right, $this->balance($corrected));
+        $this->assertEquals(500 - $right, $this->accountOf($corrected)['closing']);
+        $this->assertEquals($collected(), 2 * $cashAfterCorrection);
+        $this->assertCount($source === 'sheet' ? 1 : 0, CashSheet::pluck('total')->unique());
     }
 
     // ── A new amount ──
@@ -449,6 +528,40 @@ class ReceiptEditTest extends TestCase
         $this->assertRefused($receipt, ['amount' => 49.99], 422, __('messages.receipt_credit_used', ['used' => '50.00']));
     }
 
+    public function test_credit_from_two_payments_protects_only_what_was_spent(): void
+    {
+        $first  = $this->pay(80);
+        $second = $this->pay(50);
+        $this->sell(1);
+
+        $this->assertRefused($first, ['amount' => 49.99], 422, __('messages.receipt_credit_used', ['used' => '50.00']));
+        $this->assertRefused($second, ['amount' => 19.99], 422, __('messages.receipt_credit_used', ['used' => '20.00']));
+
+        $this->edit($first, ['amount' => 50])->assertOk();
+        $this->assertReceiptIs($this->newReceipt($first), 50, [], 50);
+        $this->assertEquals(0, $this->balance());
+
+        // The first payment gave up the 30 nobody had spent, so all of the second one is needed now.
+        $this->assertRefused($second, ['amount' => 49.99], 422, __('messages.receipt_credit_used', ['used' => '50.00']));
+    }
+
+    public function test_credit_from_a_cancelled_invoice_is_not_taken_for_this_payments_credit(): void
+    {
+        $cancelled = $this->sell(1);
+        $this->payInvoice($cancelled, 100);
+        $order     = $this->invoice(200);
+        $receipt   = $this->pay(250);
+        $this->actingAs($this->admin)->postJson("/api/orders/{$cancelled->id}/cancel", ['settlement' => 'credit'])->assertOk();
+        $this->sell(1);
+        $this->assertEquals(-50, $this->balance());
+
+        $this->edit($receipt, ['amount' => 100])->assertOk();
+
+        $this->assertReceiptIs($this->newReceipt($receipt), 100, [$order->id => 100], 0);
+        $this->assertSame([$order->id], Order::whereUnpaid()->pluck('id')->all());
+        $this->assertEquals(100, $this->balance());
+    }
+
     public function test_the_chosen_invoice_is_still_paid_first_after_only_credit_was_left(): void
     {
         $older        = $this->invoice(100);
@@ -483,6 +596,59 @@ class ReceiptEditTest extends TestCase
         $this->edit($onlyCredit, ['amount' => 250])->assertOk();
         $this->assertReceiptIs($this->newReceipt($onlyCredit), 250, [$later->id => 50], 200);
         $this->assertEquals(-150, $this->balance());
+    }
+
+    // ── The statement and returned goods ──
+
+    public function test_the_statement_adds_up_on_both_days_after_a_correction(): void
+    {
+        $this->sell(3, ['order_date' => '2026-12-18']);
+        $receipt = $this->pay(350, ['paid_on' => '2026-12-18']);
+        $this->sell(1);
+
+        $check = function (float $received, float $closing) {
+            $paidDay = $this->statement($this->customer, '2026-12-18', '2026-12-18');
+            $nextDay = $this->statement($this->customer, '2026-12-19', '2026-12-19');
+            $both    = $this->statement($this->customer);
+
+            foreach ([$paidDay, $nextDay, $both] as $period) {
+                $moved = collect($period['rows'])->sum(fn (array $row) => $row['debit'] - $row['credit']);
+                $this->assertEqualsWithDelta($period['closing'], $period['opening'] + $moved, 0.001);
+            }
+
+            $this->assertEquals($received, collect($paidDay['rows'])->where('kind', 'payment')->sum('credit'));
+            $this->assertEquals($paidDay['closing'], $nextDay['opening']);
+            $this->assertEquals($closing, $nextDay['closing']);
+            $this->assertEquals($closing, $both['closing']);
+            $this->assertEquals($closing, $this->balance());
+        };
+
+        $check(350, 50);
+        $this->edit($receipt, ['amount' => 250])->assertOk();
+        $check(250, 150);
+    }
+
+    public static function returnSettlements(): array
+    {
+        // Kept goods 200, money kept 200 or, after cash was given back, 100.
+        return ['kept as credit' => ['credit', 0], 'given back in cash' => ['cash', 100]];
+    }
+
+    #[DataProvider('returnSettlements')]
+    public function test_the_balance_is_right_when_goods_were_returned_before_the_correction(string $settlement, float $balance): void
+    {
+        $order   = $this->sell(3);
+        $receipt = $this->pay(300);
+        $this->actingAs($this->admin)->postJson("/api/orders/{$order->id}/returns", [
+            'items'      => [['order_item_id' => $order->items->first()->id, 'quantity' => 1]],
+            'settlement' => $settlement,
+        ])->assertCreated();
+
+        $this->edit($receipt, ['amount' => 200])->assertOk();
+
+        $this->assertReceiptIs($this->newReceipt($receipt), 200, [$order->id => 200], 0);
+        $this->assertEquals($balance, $this->balance());
+        $this->assertEquals($balance, $this->statement($this->customer)['closing']);
     }
 
     // ── Refused, nothing written ──
@@ -569,6 +735,54 @@ class ReceiptEditTest extends TestCase
         // The first correction arrives late, after a second one: it no longer describes the payment.
         $this->edit($this->newReceipt($old), ['amount' => 130])->assertOk();
         $this->assertRefused($old, ['amount' => 100], 409, __('messages.receipt_changed'));
+    }
+
+    public function test_a_refund_from_a_page_opened_before_the_correction_is_refused(): void
+    {
+        $this->invoice(200);
+        $old     = $this->pay(150);
+        $payment = $old->payments->first();
+        $this->edit($old, ['amount' => 100])->assertOk();
+        $before = $this->moneyTables();
+
+        $this->actingAs($this->admin)->postJson("/api/customers/{$this->customer->id}/refund", [
+            'amount' => 150, 'method' => 'cash', 'payment_id_target' => $payment->id,
+        ])->assertStatus(422)->assertJsonPath('errors.payment_id_target.0', __('messages.receipt_changed'));
+
+        $this->assertSame($before, $this->moneyTables());
+    }
+
+    // ── A failure in the middle ──
+
+    public function test_a_failure_in_the_middle_changes_nothing(): void
+    {
+        $this->invoice(200);
+        $second = $this->invoice(250);
+        $this->actingAs($this->admin)->postJson('/api/cash-sheets', ['lines' => [
+            ['customer_id' => $this->customer->id, 'amount' => 500, 'method' => 'cash'],
+        ]])->assertCreated();
+        $old = CustomerReceipt::sole();
+
+        $failAt = null;
+        Payment::creating(function (Payment $payment) use (&$failAt, $second) {
+            if ($failAt === 'second payment' && $payment->order_id === $second->id) {
+                throw new RuntimeException('Failed on purpose');
+            }
+        });
+        AuditLog::creating(function () use (&$failAt) {
+            if ($failAt === 'last write') {
+                throw new RuntimeException('Failed on purpose');
+            }
+        });
+
+        foreach (['second payment', 'last write'] as $failAt) {
+            $this->assertRefused($old, ['amount' => 480], 500, 'Failed on purpose');
+        }
+
+        $failAt = null;
+        $this->edit($old, ['amount' => 480])->assertOk();
+        $this->assertSame('480.00', CashSheet::sole()->total);
+        $this->assertEquals(-30, $this->balance());
     }
 
     // ── The history ──

@@ -147,6 +147,21 @@ class DeadlockRetryTest extends TestCase
         $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
 
+    public function test_receipt_correction_retried_after_a_deadlock_is_saved_once(): void
+    {
+        $this->sell(1, payNow: true);
+        $receiptId = DB::table('customer_receipts')->value('id');
+
+        $this->deadlockOnce('insert into `payments`');
+
+        $this->actingAs($this->user)->patchJson("/api/receipts/{$receiptId}", ['amount' => 40, 'method' => 'cash'])->assertOk();
+
+        $this->assertSame(2, DB::table('customer_receipts')->count());
+        $this->assertSame(1, DB::table('ledger_entries')->where('type', 'RECEIPT_REVERSAL')->count());
+        $this->assertEquals(40, DB::table('payments')->whereNull('deleted_at')->sole()->amount);
+        $this->assertEquals(20, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
     public function test_cash_refund_retried_after_a_deadlock_is_recorded_once(): void
     {
         $order     = $this->sell(1, payNow: true);

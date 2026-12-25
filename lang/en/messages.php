@@ -51,7 +51,7 @@ return [
     'receipt_invoice_cancelled' => 'This payment covers cancelled invoice :invoice. Its money was settled at cancellation, so the payment can\'t be edited.',
     'receipt_refunded' => 'Money from this payment was refunded on invoice :invoice, so the payment can\'t be edited.',
     'receipt_credit_used' => ':used of this payment was already used as credit, so the payment can\'t be less than that.',
-    'receipt_changed' => 'This payment was changed in the meantime. Reload the page and try again.',
+    'receipt_changed' => 'This payment was edited. Reload the page and try again.',
     'walk_in_overpayment' => 'A walk-in customer can\'t keep credit, so the payment can\'t be more than the :remaining still owed.',
     'order_cancelled' => 'Order cancelled and ledger reversed successfully',
     'order_item_mismatch' => 'Item does not belong to this order',

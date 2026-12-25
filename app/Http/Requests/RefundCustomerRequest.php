@@ -53,9 +53,14 @@ public function withValidator($validator): void
         $storeId    = $this->user()->store_id;
 
         if ($this->payment_id_target) {
-            $payment = Payment::find($this->payment_id_target);
+            $payment = Payment::withTrashed()->find($this->payment_id_target);
             if (!$payment || (int) $payment->customer_id !== (int) $customerId) {
                 $validator->errors()->add('payment_id_target', __('messages.payment_not_customers'));
+                return;
+            }
+
+            if ($payment->trashed()) {
+                $validator->errors()->add('payment_id_target', __('messages.receipt_changed'));
                 return;
             }
 

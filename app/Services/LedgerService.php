@@ -931,7 +931,12 @@ public function restoreCredit(array $data): LedgerEntry
         }
 
         if (!empty($data['payment_id_target'])) {
-            $payment = Payment::lockForUpdate()->findOrFail($data['payment_id_target']);
+            $payment = Payment::withTrashed()->lockForUpdate()->findOrFail($data['payment_id_target']);
+            if ($payment->trashed()) {
+                throw ValidationException::withMessages([
+                    'payment_id_target' => __('messages.receipt_changed'),
+                ]);
+            }
             if (! $payment->counts_as_cash) {
                 throw ValidationException::withMessages([
                     'payment' => __('messages.credit_payment_no_cash_refund')
