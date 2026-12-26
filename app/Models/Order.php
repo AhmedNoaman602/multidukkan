@@ -86,6 +86,7 @@ class Order extends Model
         SELECT COALESCE(SUM(amount - COALESCE(refunded_amount, 0)), 0)
         FROM payments
         WHERE payments.order_id = orders.id
+          AND payments.deleted_at IS NULL
     )');
 }
 

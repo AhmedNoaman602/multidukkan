@@ -466,46 +466,6 @@ class ConcurrencyTest extends TestCase
         $this->assertEquals(-300, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
     }
 
-    /**
-     * A cash payment of 60. The child refunds 30 and holds its transaction; meanwhile the
-     * payment is edited down to 40. adjustPayment checks "already refunded?" before its
-     * transaction, so it reads 0 and lets the edit through. (40, not lower: below 30 the
-     * database's refunded <= amount check would stop it — with a raw SQL 500.)
-     * Correct result: the edit is refused (a refunded payment can't be edited); 60 stays.
-     */
-    public function test_editing_a_payment_while_it_is_being_refunded_is_refused(): void
-    {
-        $orderId = $this->actingAs($this->user)->postJson('/api/orders', $this->saleData($this->productA) + [
-            'pay_immediately' => true,
-            'payment_method'  => 'cash',
-        ])->assertStatus(201)->json('id');
-        $paymentId = DB::table('payments')->where('order_id', $orderId)->value('id');
-
-        $child = $this->startChild([['op' => 'refund', 'data' => [
-            'customer_id'       => $this->customer->id,
-            'store_id'          => $this->store->id,
-            'amount'            => 30,
-            'method'            => 'cash',
-            'payment_id_target' => $paymentId,
-        ]]], holdSeconds: 3);
-
-        $edit = $this->actingAs($this->user)->patchJson("/api/payments/{$paymentId}", [
-            'amount' => 40,
-            'method' => 'cash',
-        ]);
-
-        $this->finish($child);
-
-        $payment = DB::table('payments')->where('id', $paymentId)->first();
-        $this->assertEquals(60, $payment->amount, 'A refunded payment must not be edited.');
-        $this->assertEquals(30, $payment->refunded_amount);
-        $this->assertEquals(60, DB::table('ledger_entries')
-            ->where('reference_type', 'payment')->where('reference_id', $paymentId)
-            ->where('type', 'PAYMENT')->value('amount'));
-
-        $this->assertSame(422, $edit->status(), 'Edit response: '.$edit->getContent());
-    }
-
     private function paidSale(Product $product, int $quantity = 1): int
     {
         return $this->actingAs($this->user)->postJson('/api/orders', array_merge($this->saleData($product), [
@@ -650,29 +610,6 @@ class ConcurrencyTest extends TestCase
         $this->assertSame(0, DB::table('payments')->where('order_id', $saleId)->where('method', 'credit')->count(),
             'The sale spent credit that the refund had already taken away.');
         $this->assertEquals(60, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
-    }
-
-    /**
-     * D25. Editing a payment changes the balance, so it takes the customer lock before the payment.
-     * The child holds only the customer row; the edit must queue behind it.
-     */
-    public function test_a_payment_edit_waits_for_the_customer_lock(): void
-    {
-        $edited = $this->unpaidOrder(100, now()->subDay());
-        $paymentId = $this->actingAs($this->user)->postJson('/api/payments', [
-            'order_id' => $edited->id, 'customer_id' => $this->customer->id, 'amount' => 40, 'method' => 'cash',
-        ])->assertStatus(201)->json('payment.id');
-
-        $child = $this->startChild([['op' => 'lock_customer', 'data' => ['customer_id' => $this->customer->id]]], holdSeconds: 3);
-
-        $started = microtime(true);
-        $this->actingAs($this->user)->patchJson("/api/payments/{$paymentId}", ['amount' => 30, 'method' => 'cash'])->assertOk();
-        $waited = microtime(true) - $started;
-
-        $this->finish($child);
-
-        $this->assertGreaterThanOrEqual(2.5, $waited, 'The payment edit did not wait for the customer lock.');
-        $this->assertEquals(70, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
 
     /**
@@ -964,5 +901,164 @@ class ConcurrencyTest extends TestCase
         $this->assertSame(1, DB::table('ledger_entries')->where('type', 'PAYMENT')->count());
         $this->assertSame(1, DB::table('idempotency_keys')->count());
         $this->assertEquals(0, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
+    }
+
+    // ── Correcting a receipt while something else happens to the same customer ──
+
+    private function receiptOf(float $amount): int
+    {
+        $this->actingAs($this->user)->postJson('/api/payments/auto', [
+            'customer_id' => $this->customer->id, 'amount' => $amount, 'method' => 'cash',
+        ])->assertStatus(201);
+
+        return DB::table('customer_receipts')->max('id');
+    }
+
+    private function correctionStep(int $receiptId, float $amount): array
+    {
+        return ['op' => 'edit_receipt', 'data' => ['receipt_id' => $receiptId, 'amount' => $amount, 'method' => 'cash']];
+    }
+
+    private function correct(int $receiptId, float $amount)
+    {
+        return $this->actingAs($this->user)->patchJson("/api/receipts/{$receiptId}", ['amount' => $amount, 'method' => 'cash']);
+    }
+
+    /** The receipts that count, as amount => credit kept. */
+    private function activeReceipts(): array
+    {
+        return DB::table('customer_receipts')->whereNull('deleted_at')->orderBy('id')->get()
+            ->map(fn ($receipt) => [(float) $receipt->amount, (float) $receipt->credit_amount])->all();
+    }
+
+    private function paidOn(int $orderId): float
+    {
+        return (float) DB::table('payments')->where('order_id', $orderId)->whereNull('deleted_at')->sum('amount');
+    }
+
+    private function customerBalance(): float
+    {
+        return app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id);
+    }
+
+    /**
+     * Invoices of 100 and 100, 60 paid. A new payment of 100 pays 40 + 60 while the 60 is corrected
+     * to 150. The correction must see that payment: 60 + 40 to the invoices, 50 credit.
+     */
+    public function test_a_correction_waiting_on_a_payment_splits_what_is_still_owed(): void
+    {
+        $first   = $this->unpaidOrder(100, now()->subDay());
+        $second  = $this->unpaidOrder(100, now());
+        $receipt = $this->receiptOf(60);
+
+        $child = $this->startChild([['op' => 'auto_payment', 'data' => [
+            'customer_id' => $this->customer->id, 'amount' => 100, 'method' => 'cash',
+        ]]], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correct($receipt, 150));
+        $this->finish($child);
+
+        $correction->assertOk();
+        $this->assertSame([[100.0, 0.0], [150.0, 50.0]], $this->activeReceipts());
+        $this->assertEquals(100, $this->paidOn($first->id));
+        $this->assertEquals(100, $this->paidOn($second->id));
+        $this->assertEquals(-50, $this->customerBalance());
+    }
+
+    public function test_a_correction_waiting_on_a_refund_is_refused(): void
+    {
+        $order     = $this->unpaidOrder(100, now());
+        $receipt   = $this->receiptOf(100);
+        $paymentId = DB::table('payments')->where('receipt_id', $receipt)->value('id');
+
+        $child = $this->startChild([['op' => 'refund', 'data' => [
+            'customer_id' => $this->customer->id, 'store_id' => $this->store->id,
+            'amount' => 30, 'method' => 'cash', 'payment_id_target' => $paymentId,
+        ]]], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correct($receipt, 80));
+        $this->finish($child);
+
+        $correction->assertStatus(422);
+        $this->assertSame([[100.0, 0.0]], $this->activeReceipts());
+        $this->assertEquals(100, $this->paidOn($order->id));
+        $this->assertEquals(30, $this->customerBalance());
+    }
+
+    public function test_a_correction_waiting_on_a_cancel_is_refused(): void
+    {
+        $orderId = $this->saleOf($this->productA, 1);
+        $receipt = $this->receiptOf(60);
+
+        $child = $this->startChild([['op' => 'cancel', 'data' => ['order_id' => $orderId, 'settlement' => 'credit']]], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correct($receipt, 40));
+        $this->finish($child);
+
+        $correction->assertStatus(422);
+        $this->assertSame([[60.0, 0.0]], $this->activeReceipts());
+        $this->assertSame(0, DB::table('ledger_entries')->where('type', 'RECEIPT_REVERSAL')->count());
+        $this->assertEquals(-60, $this->customerBalance());
+    }
+
+    /** The refund was opened on a payment that the correction then replaced: no cash may leave for it. */
+    public function test_a_refund_waiting_on_a_correction_of_its_payment_is_refused(): void
+    {
+        $order     = $this->unpaidOrder(100, now());
+        $receipt   = $this->receiptOf(100);
+        $paymentId = DB::table('payments')->where('receipt_id', $receipt)->value('id');
+
+        $child  = $this->startChild([$this->correctionStep($receipt, 80)], holdSeconds: 3);
+        $refund = $this->queued(fn () => $this->actingAs($this->user)->postJson("/api/customers/{$this->customer->id}/refund", [
+            'amount' => 100, 'method' => 'cash', 'payment_id_target' => $paymentId,
+        ]));
+        $this->finish($child);
+
+        $refund->assertStatus(422)->assertJsonPath('errors.payment_id_target.0', __('messages.receipt_changed'));
+        $this->assertSame(0, DB::table('ledger_entries')->where('type', 'REFUND')->count());
+        $this->assertEquals(0, DB::table('payments')->sum('refunded_amount'));
+        $this->assertEquals(80, $this->paidOn($order->id));
+        $this->assertEquals(20, $this->customerBalance());
+    }
+
+    /** 60 was typed but 40 was received: a cash cancel gives back 40. */
+    public function test_a_cancel_waiting_on_a_correction_gives_back_the_corrected_amount(): void
+    {
+        $orderId = $this->saleOf($this->productA, 1);
+        $receipt = $this->receiptOf(60);
+
+        $child  = $this->startChild([$this->correctionStep($receipt, 40)], holdSeconds: 3);
+        $cancel = $this->queued(fn () => $this->actingAs($this->user)->postJson("/api/orders/{$orderId}/cancel", ['settlement' => 'cash']));
+        $this->finish($child);
+
+        $cancel->assertOk();
+        $this->assertEquals(40, DB::table('ledger_entries')->where('type', 'REFUND')->sum('amount'));
+        $this->assertEquals(0, $this->customerBalance());
+    }
+
+    public function test_two_different_corrections_of_one_payment_keep_only_the_first(): void
+    {
+        $this->unpaidOrder(100, now());
+        $receipt = $this->receiptOf(100);
+
+        $child  = $this->startChild([$this->correctionStep($receipt, 80)], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->correct($receipt, 70));
+        $this->finish($child);
+
+        $second->assertStatus(409);
+        $this->assertSame([[80.0, 0.0]], $this->activeReceipts());
+        $this->assertEquals(20, $this->customerBalance());
+    }
+
+    public function test_the_same_correction_sent_twice_at_once_is_made_once(): void
+    {
+        $this->unpaidOrder(100, now());
+        $receipt = $this->receiptOf(100);
+
+        $child  = $this->startChild([$this->correctionStep($receipt, 80)], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->correct($receipt, 80));
+        $this->finish($child);
+
+        $second->assertOk()->assertJsonPath('data.replaces_receipt_id', $receipt);
+        $this->assertSame([[80.0, 0.0]], $this->activeReceipts());
+        $this->assertSame(1, DB::table('ledger_entries')->where('type', 'RECEIPT_REVERSAL')->count());
+        $this->assertEquals(20, $this->customerBalance());
     }
 }

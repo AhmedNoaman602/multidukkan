@@ -43,6 +43,7 @@ erDiagram
 | Order / OrderItem | [orders.md](orders.md) | A sale: snapshot of what was sold at what price |
 | Payment | [payments-and-credit.md](payments-and-credit.md) | Money in, credit applied, refunds out |
 | CashSheet / CashSheetLine | [payments-and-credit.md](payments-and-credit.md#cash-sheets-post-cash-sheets-added-2026-12) | Many customers' payments for one day, saved as one record |
+| CustomerReceipt | [payments-and-credit.md](payments-and-credit.md#receipts-customer_receipts-added-2026-12) | The full amount a customer handed over once, linked to the payments and credit it became |
 | LedgerEntry | [ledger.md](ledger.md) | **The financial source of truth** |
 | Inventory / Warehouse / InventoryTransaction | [inventory-and-warehouses.md](inventory-and-warehouses.md) | Where stock physically is, and every movement |
 | StockTransfer / StockTransferItem | [stock-transfers.md](stock-transfers.md) | Moving stock between locations of one store |

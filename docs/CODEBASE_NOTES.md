@@ -35,7 +35,7 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 | 18 | Three error-extraction styles in one controller | 🟢 | `OrderController.php` |
 | 19 | `ProductController::update` / `WarehouseController` bypass `validated()` | 🟢 | 2 controllers |
 | 20 | `LedgerEntry::TYPES` is stale dead code | 🟢 | `LedgerEntry.php` |
-| 21 | Dead `$otherPaymentsTotal` in `adjustPayment` | 🟢 | `LedgerService.php:501` |
+| 21 | ✅ Fixed — dead `$otherPaymentsTotal` in `adjustPayment` | 🟢 | `LedgerService.php:501` |
 | 22 | `withTrashed()` on routes for non-soft-deleting models | 🟢 | `routes/api.php:74,81` |
 | 23 | `PurchaseOrderController::index` uses MySQL-only `YEAR()` | 🟢 | `PurchaseOrderController.php:24` |
 | 24 | `orders.discount` stored unclamped | 🟢 | `OrderService.php:182,244` |
@@ -303,13 +303,12 @@ but not by contract.
 | `SupplierController::summary` | all products + all POs + all payments for a supplier |
 | `SupplierController::products` | `$supplier->products()->with('inventories')->get()` |
 | `LedgerEntryController::summary` | all of a customer's orders **and** all their payments |
-| `LedgerService::getHistory` | the customer's or supplier's entire ledger, unbounded |
 | `WarehouseController::index` | all warehouses (bounded in practice — few per tenant 🟢) |
 | `UserController::index` | all users (same 🟢) |
 
-The first four grow without limit for an active customer or supplier. `getHistory` is the sharpest:
-a customer with three years of trading returns every ledger row in one response, and it is called by
-three separate endpoints (`history`, `summary`, `supplierHistory`).
+The first three grow without limit for an active customer or supplier. `LedgerService::getHistory`
+used to be the sharpest; it now returns one page of 10, only from the two `/ledger` endpoints, and
+the summaries no longer send the history.
 
 ---
 
@@ -430,8 +429,8 @@ delete it or make it the single source and validate against it.
 
 ### 21. Dead `$otherPaymentsTotal`
 
-`LedgerService::adjustPayment:501` computes a sum and never uses it. Already on the AI guide's known-
-defects list.
+**Status**: ✅ Gone (2026-12-25) — `adjustPayment` itself is removed; a payment is corrected through its
+receipt (ADR-012).
 
 ### 22. `withTrashed()` on routes for non-soft-deleting models
 
@@ -482,7 +481,6 @@ was never fully built; since ADRs are immutable, they need superseding entries r
 |---|---|
 | `if ($x->tenant_id !== auth()->user()->tenant_id) return 403;` right after `$this->authorize(...)` | Deliberate defence in depth. `ExpenseController` calls it "belt-and-suspenders". |
 | `orders.total` stored despite older "never store the total" comments | ADR-004 supersedes that rule. |
-| Ledger entries edited in place by `adjustPayment` / `adjustOrderCharge` | ADR-006, the two sanctioned exceptions. |
 | Credit `Payment` rows hard-deleted on order cancel | They're bookkeeping artifacts; their ledger entries remain. |
 | Two ledger schemas (`type`-based and `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by. |
 | Arabic validation messages | The users are Arabic-speaking merchants. Do not translate. |

@@ -88,6 +88,8 @@ ships.
 
 ### A6. Ledger append-only, with two narrow edits ([ADR-006](01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md))
 
+> **Superseded 2026-12-25** by [ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md): no in-place edits; a wrong payment is undone and replaced. The text below is history.
+
 **Chosen**: append-only by default; exactly two in-place correction paths (`adjustPayment`,
 `adjustOrderCharge`).
 **Why**: pure append-only is correct for a ledger, but the business needed to fix a *typo on the same

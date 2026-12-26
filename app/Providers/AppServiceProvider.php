@@ -23,11 +23,13 @@ use App\Models\Expense;
 use App\Models\StockTransfer;
 use App\Models\CustomerReturn;
 use App\Models\CashSheet;
+use App\Models\CustomerReceipt;
 use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Auth\Access\Response;
 use App\Policies\OrderPolicy;
 use App\Policies\PaymentPolicy;
+use App\Policies\CustomerReceiptPolicy;
 use App\Policies\ProductPolicy;
 use App\Policies\CustomerPolicy;
 use App\Policies\WarehousePolicy;
@@ -78,6 +80,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(StockTransfer::class, StockTransferPolicy::class);
         Gate::policy(CustomerReturn::class, CustomerReturnPolicy::class);
         Gate::policy(CashSheet::class, CashSheetPolicy::class);
+        Gate::policy(CustomerReceipt::class, CustomerReceiptPolicy::class);
 
         Gate::define('view-cost-data', fn (User $user) => $user->isTenantAdmin());
         Gate::define('view-reports', fn (User $user) => $user->isTenantAdmin());

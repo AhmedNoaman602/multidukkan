@@ -1,6 +1,6 @@
 # ADR-006: Ledger is append-only, with two narrow, deliberate edit exceptions
 
-**Status**: Accepted, amended 2026-11-23 **Date**: recorded 2026-07-08
+**Status**: Superseded by [ADR-012](ADR-012-replace-a-receipt-to-correct-it.md) (2026-12-25) **Date**: recorded 2026-07-08, amended 2026-11-23
 **Amends**: the original rule "Ledger is append-only — never edit, only add reversals".
 
 > **Amendment (2026-11-23): one edit path remains.** Invoices are final once created: no items added, no quantity, price, discount or `manual_total` changes afterwards. `adjustOrderCharge` lost its last caller and was removed, so `ORDER_CHARGE` entries are never edited. `adjustPayment` is the only sanctioned in-place edit. Order corrections go through cancellation (a `REVERSAL`) and a new invoice. The original text below is kept for history.
@@ -25,4 +25,4 @@ Everything else is appended: cancellations create `REVERSAL` / `PURCHASE_REVERSA
 - If auditors/enterprise customers ever require pure append-only, add an `amount_history` JSON or an edits audit table — superseding ADR required.
 
 ---
-**Related**: [Ledger](../../06-domain/ledger.md), [ADR-003](ADR-003-ledger-single-source-of-truth.md), [ADR-004](ADR-004-stored-order-total.md). **Open questions**: should `adjustPayment` record the old amount somewhere for audit? **Last reviewed**: 2026-07-08.
+**Related**: [Ledger](../../06-domain/ledger.md), [ADR-003](ADR-003-ledger-single-source-of-truth.md), [ADR-004](ADR-004-stored-order-total.md). **Open questions**: none. `adjustPayment` records the old and new values in `audit_logs` since 2026-12-22; the in-place edit itself is unchanged. **Last reviewed**: 2026-07-08.

@@ -19,6 +19,7 @@ class CashSheetLine extends Model
         'amount',
         'credit_amount',
         'method',
+        'receipt_id',
     ];
 
     protected $casts = [
@@ -35,6 +36,11 @@ class CashSheetLine extends Model
     public function customer()
     {
         return $this->belongsTo(Customer::class);
+    }
+
+    public function receipt()
+    {
+        return $this->belongsTo(CustomerReceipt::class, 'receipt_id');
     }
 
     public function payments()

@@ -66,7 +66,7 @@ Any operation that touches **two or more of** {orders, payments, ledger_entries,
 
 ## Soft-delete map
 
-Soft-deleted (with `->withTrashed()` route bindings for destroy): stores, customers, products, warehouses, orders, purchase orders. **Never soft-deleted**: `ledger_entries`, `inventory_transactions` — these are history. (Note the exceptions to "append-only" documented in [ADR-006](decisions/ADR-006-ledger-mutability-boundaries.md).)
+Soft-deleted (with `->withTrashed()` route bindings for destroy): stores, customers, products, warehouses, orders, purchase orders. Payments and customer receipts are soft-deleted only when a corrected receipt replaces them ([ADR-012](decisions/ADR-012-replace-a-receipt-to-correct-it.md)). **Never soft-deleted**: `ledger_entries`, `inventory_transactions` — these are history.
 
 ## Observers
 

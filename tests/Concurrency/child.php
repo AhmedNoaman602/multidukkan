@@ -8,7 +8,7 @@
 //
 // Usage: php tests/Concurrency/child.php <base64 json job>
 
-use App\Models\Customer;
+use App\Models\CustomerReceipt;
 use App\Models\Order;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
@@ -41,13 +41,13 @@ $run = fn (array $step) => match ($step['op']) {
     'auto_payment'   => app(PaymentService::class)->processAutoPayment($step['data'], $user),
     'cash_sheet'     => app(CashSheetService::class)->create($step['data'], $user),
     'direct_payment' => app(PaymentService::class)->processDirectPayment($step['data'], $user),
+    'edit_receipt'   => app(PaymentService::class)->editReceipt(CustomerReceipt::findOrFail($step['data']['receipt_id']), $step['data'], $user),
     'cancel'         => app(OrderService::class)->cancelOrder(Order::findOrFail($step['data']['order_id']), $user, $step['data']['settlement'] ?? null),
     'refund'         => app(LedgerService::class)->issueRefund($step['data'] + ['tenant_id' => $user->tenant_id, 'user_id' => $user->id]),
     'purchase'       => app(PurchaseOrderService::class)->createPurchaseOrder($step['data']),
     'lock_stock'     => app(InventoryService::class)->lockRows($step['data']['product_ids'], $step['data']['warehouse_ids']),
     'purchase_cancel' => app(PurchaseOrderService::class)->cancelPurchaseOrder(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $user),
     'supplier_payment' => app(SupplierPaymentService::class)->processSupplierPayment($step['data'], $user),
-    'lock_customer'  => Customer::whereKey($step['data']['customer_id'])->lockForUpdate()->firstOrFail(),
     'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),
     'supplier_return' => app(SupplierReturnService::class)->create(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $step['data'], $user),
     'supplier_refund' => app(SupplierPaymentService::class)->receiveRefund(Supplier::findOrFail($step['data']['supplier_id']), $step['data'], $user),

@@ -2,12 +2,15 @@
 
 namespace App\Services;
 use App\Models\Customer;
+use App\Models\CustomerReceipt;
 use App\Models\CustomerReturn;
 use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
+use App\Models\User;
 use App\Support\LocalDateRange;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -28,7 +31,7 @@ use Illuminate\Support\Collection;
 
 class LedgerService
 {
-    public const CUSTOMER_DEBIT_TYPES  = ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT'];
+    public const CUSTOMER_DEBIT_TYPES  = ['ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND', 'CREDIT_PAYOUT', 'RECEIPT_REVERSAL'];
     public const CUSTOMER_CREDIT_TYPES = ['PAYMENT', 'CREDIT_APPLY', 'REVERSAL'];
 
     /**
@@ -84,6 +87,7 @@ class LedgerService
             'description' => 'Payment for order ' . $data['invoice_number'],
             'reference_type' => 'payment',
             'reference_id' => $data['payment_id'],
+            'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
     }
 
@@ -254,7 +258,25 @@ class LedgerService
             'description' => 'Overpayment credit for order ' . $data['invoice_number'],
             'reference_type' => 'payment',
             'reference_id' => $data['payment_id'],
+            'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
+    }
+
+    /** Undoes a whole receipt with one opposite entry, at the moment its own entries have. */
+    public function reverseReceipt(CustomerReceipt $receipt, User $user, \DateTimeInterface $datedAt): LedgerEntry
+    {
+        return $this->createDated([
+            'tenant_id'      => $receipt->tenant_id,
+            'customer_id'    => $receipt->customer_id,
+            'store_id'       => $receipt->store_id,
+            'user_id'        => $user->id,
+            'type'           => 'RECEIPT_REVERSAL',
+            'amount'         => $receipt->amount,
+            'description'    => 'Payment corrected',
+            'reference_type' => 'customer_receipt',
+            'reference_id'   => $receipt->id,
+            'receipt_id'     => $receipt->id,
+        ], $datedAt);
     }
 
     /**
@@ -481,9 +503,9 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
     }
 
     /**
-     * Fetch ledger entry history, newest first, for a customer or a supplier under the specified tenant.
+     * One page of ledger entries, newest first, for a customer or a supplier under the specified tenant.
      */
-    public function getHistory(int $tenantId, ?int $customerId = null, ?int $supplierId = null): \Illuminate\Support\Collection
+    public function getHistory(int $tenantId, ?int $customerId = null, ?int $supplierId = null): LengthAwarePaginator
     {
         $query = LedgerEntry::where('tenant_id', $tenantId);
 
@@ -494,9 +516,10 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
             $query->where('customer_id', $customerId);
         }
 
-        return $query->orderByDesc('created_at')
+        return $query->whereNotExists(LedgerEntry::receiptReplaced())
+            ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->get(['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
+            ->paginate(10, ['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
     }
 
     /**
@@ -514,6 +537,7 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
             'description' => $data['description'] ?? 'Manual credit',
             'reference_type' => 'manual',
             'reference_id' => $data['customer_id'],
+            'receipt_id' => $data['receipt_id'] ?? null,
         ], $data['dated_at'] ?? null);
     }
 
@@ -693,6 +717,44 @@ public function restoreCredit(array $data): LedgerEntry
     public function availableCredit(int $tenantId, int $customerId): float
     {
         return max(0, round(-$this->getBalance($tenantId, $customerId), 2));
+    }
+
+    /**
+     * Credit the customer still holds, also while other invoices are unpaid: what those invoices
+     * owe minus the balance. availableCredit() is 0 as soon as the customer owes more than that.
+     */
+    public function unspentCredit(int $tenantId, int $customerId): float
+    {
+        $unpaid = $this->orderPaymentTotals(
+            Order::where('orders.tenant_id', $tenantId)->where('orders.customer_id', $customerId)
+        )['unpaid'];
+
+        return max(0, round($unpaid - $this->getBalance($tenantId, $customerId), 2));
+    }
+
+    /**
+     * What each invoice lost when payments were corrected: the original pieces minus the ones there now.
+     *
+     * @return array<int, float> order id => amount
+     */
+    public function lostToCorrections(int $tenantId, int $customerId): array
+    {
+        return Payment::withTrashed()
+            ->join('customer_receipts', 'customer_receipts.id', '=', 'payments.receipt_id')
+            ->where('payments.tenant_id', $tenantId)
+            ->where('payments.customer_id', $customerId)
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $original) => $original
+                    ->whereNotNull('payments.deleted_at')
+                    ->whereNull('customer_receipts.replaces_receipt_id'))
+                ->orWhere(fn (Builder $current) => $current
+                    ->whereNull('payments.deleted_at')
+                    ->whereNotNull('customer_receipts.replaces_receipt_id')))
+            ->groupBy('payments.order_id')
+            ->selectRaw('payments.order_id, SUM(CASE WHEN payments.deleted_at IS NULL THEN -payments.amount ELSE payments.amount END) as lost')
+            ->pluck('lost', 'order_id')
+            ->map(fn ($lost) => round((float) $lost, 2))
+            ->all();
     }
 
     public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array
@@ -894,7 +956,12 @@ public function restoreCredit(array $data): LedgerEntry
         }
 
         if (!empty($data['payment_id_target'])) {
-            $payment = Payment::lockForUpdate()->findOrFail($data['payment_id_target']);
+            $payment = Payment::withTrashed()->lockForUpdate()->findOrFail($data['payment_id_target']);
+            if ($payment->trashed()) {
+                throw ValidationException::withMessages([
+                    'payment_id_target' => __('messages.receipt_changed'),
+                ]);
+            }
             if (! $payment->counts_as_cash) {
                 throw ValidationException::withMessages([
                     'payment' => __('messages.credit_payment_no_cash_refund')
@@ -969,6 +1036,7 @@ public function restoreCredit(array $data): LedgerEntry
         $credits = LedgerEntry::where('tenant_id', $tenantId)
             ->where('customer_id', $customerId)
             ->whereIn('type', ['CREDIT_APPLY'])
+            ->whereNotExists(LedgerEntry::receiptReplaced())
             ->sum('amount');
 
         $consumed = LedgerEntry::where('tenant_id', $tenantId)
@@ -1031,58 +1099,5 @@ public function restoreCredit(array $data): LedgerEntry
             'refunded'        => round((float) ($sums['REFUND'] ?? 0), 2),
             'credit_paid_out' => round((float) ($sums['CREDIT_PAYOUT'] ?? 0), 2),
         ];
-    }
-
-    /**
-     * Adjust a payment amount and method.
-     * Validates that the payment hasn't already been refunded, updates the payment record, and modifies the ledger payment amount.
-     *
-     * The cancelled-invoice check runs after the payment lock, which a running cancel also
-     * holds, so it sees a cancel that just committed.
-     */
-    public function adjustPayment(Payment $payment, float $newAmount, string $newMethod): void
-    {
-        DB::transaction(function() use ($payment,$newAmount,$newMethod){
-         Customer::where('tenant_id', $payment->tenant_id)->whereKey($payment->customer_id)->lockForUpdate()->firstOrFail();
-         $payment = Payment::lockForUpdate()->findOrFail($payment->id);
-
-        if ($payment->order?->trashed()) {
-            throw ValidationException::withMessages([
-                'payment' => __('messages.payment_order_cancelled'),
-            ]);
-        }
-
-        if(!$payment->counts_as_cash || $payment->is_auto_reversible){
-            throw ValidationException::withMessages([
-                'payment' => __('messages.payment_not_adjustable')
-            ]);
-        }
-        if ($payment->refunded_amount > 0) {
-            throw ValidationException::withMessages([
-                'amount' => __('messages.cannot_edit_refunded_payment')
-            ]);
-        }
-
-        $otherPaymentsTotal = Payment::where('order_id', $payment->order_id)
-            ->where('id', '!=', $payment->id)
-            ->sum(DB::raw('amount - COALESCE(refunded_amount, 0)'));
-
-        if ($newAmount <= $payment->refunded_amount) {
-            throw ValidationException::withMessages([
-                'amount' => __('messages.amount_below_refunded')
-            ]);
-        }
-        LedgerEntry::where('reference_type', 'payment')
-            ->where('reference_id', $payment->id)
-            ->where('type', 'PAYMENT')
-            ->update(['amount' => $newAmount]);
-
-        $payment->update([
-            'amount' => $newAmount,
-            'method' => $newMethod,
-        ]);
-        }, attempts: 3);
-
-
     }
 }

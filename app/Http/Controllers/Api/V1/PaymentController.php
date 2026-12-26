@@ -4,16 +4,14 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StorePaymentRequest;
-use App\Http\Requests\UpdatePaymentRequest;
 use App\Http\Requests\AutoPaymentRequest;
 use App\Services\PaymentService;
 use App\Models\Payment;
 use App\Support\LocalDateRange;
 use Illuminate\Http\Request;
-use App\Services\LedgerService;
 class PaymentController extends Controller
 {
-    public function __construct(protected PaymentService $payment , protected LedgerService $ledger) {}
+    public function __construct(protected PaymentService $payment) {}
 
  public function index(Request $request)
 {
@@ -58,21 +56,6 @@ public function store(StorePaymentRequest $request){
     }
     
 }
-
-public function update(UpdatePaymentRequest $request, Payment $payment)
-{
-    $this->authorize('update', $payment);
-
-    $data = $request->validated();
-
-    $this->ledger->adjustPayment($payment, $data['amount'], $data['method']);
-
-    return response()->json([
-        'message' => __('messages.payment_adjusted'),
-        'payment' => $payment->fresh(),
-    ]);
-}
-
 
     public function autoPayment(AutoPaymentRequest $request){
 

@@ -71,11 +71,11 @@ See [ADR-002](docs/01-architecture/decisions/ADR-002-string-role-column.md) and 
 
 ### Money has one source of truth
 
-`ledger_entries` is append-only. Customer balances and order payment status are **derived** from it rather than stored. `LedgerService` exposes exactly two methods that modify an existing entry — `adjustPayment` and `adjustOrderCharge` — and every other correction appends a reversal.
+`ledger_entries` is append-only. Customer balances and order payment status are **derived** from it rather than stored. No method modifies an existing entry: every correction appends a reversal, and a wrong payment is undone and replaced as a whole.
 
 The rule exists because the same balance calculation had previously been reimplemented in several controllers, which then disagreed with one another. All financial math now lives in `LedgerService`.
 
-See [ADR-003](docs/01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md), [ADR-006](docs/01-architecture/decisions/ADR-006-ledger-mutability-boundaries.md), and [`docs/07-business-rules/financial-calculations.md`](docs/07-business-rules/financial-calculations.md).
+See [ADR-003](docs/01-architecture/decisions/ADR-003-ledger-single-source-of-truth.md), [ADR-012](docs/01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md), and [`docs/07-business-rules/financial-calculations.md`](docs/07-business-rules/financial-calculations.md).
 
 ### Stock is an event log, not just a number
 

@@ -126,17 +126,15 @@ boundary — and it is applied ad hoc in controllers, not by a global scope. �
 4. **It already went wrong once.** ADR-003 exists because three controllers computed
    `total − payments` differently and disagreed on screen. Single-source-of-truth is the fix.
 
-### The two sanctioned in-place edits (ADR-006)
+### No in-place edits (ADR-012)
 
-Append-only has exactly two documented exceptions, both in `LedgerService`:
+The two old exceptions, `adjustPayment` and `adjustOrderCharge`, are both removed. A wrong payment is
+undone and replaced through its receipt
+([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); a wrong invoice is
+cancelled.
 
-| Method | Edits | Guard | Rationale |
-|---|---|---|---|
-| `adjustPayment(Payment, float, string)` | the `PAYMENT` entry's `amount` | blocked if `refunded_amount > 0`, or if the new amount ≤ already-refunded | Cashier typed the wrong number. A reversal pair would pollute the statement for what was a typo. |
-| `adjustOrderCharge(Order, float)` | the `ORDER_CHARGE` entry's `amount` **and** `orders.total` | none — callers gate via `ensureOrderIsEditable` | Item/discount changes must keep the ledger and `orders.total` in lockstep (ADR-004). |
-
-**Everything else appends.** Corrections are new rows: `REVERSAL`, `REFUND`, `CREDIT_APPLY`,
-`SUPPLIER_PAYMENT_REVERSAL`, `PURCHASE_REVERSAL`.
+**Every correction appends.** Corrections are new rows: `REVERSAL`, `RECEIPT_REVERSAL`, `REFUND`,
+`CREDIT_APPLY`, `SUPPLIER_PAYMENT_REVERSAL`, `PURCHASE_REVERSAL`.
 
 ⚠️ Enforcement is by convention only. There is no DB trigger, no model `updating` guard, nothing
 stopping `LedgerEntry::where(...)->delete()`. The test

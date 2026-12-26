@@ -190,8 +190,8 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **PK** | `id` · **Tenant** `tenant_id` CASCADE |
 | **FKs** | `order_id` CASCADE, `customer_id` CASCADE |
 | **Columns** | `amount` DECIMAL(10,2), `refunded_amount` DECIMAL(10,2) default 0, `method` ENUM(`cash`,`bank_transfer`,`instapay`,`vodafone_cash`,`orange_cash`,`check`,`credit`), `is_auto_reversible` BOOL, `paid_at` DATETIME, `payment_reference?` |
-| **Lifecycle** | Mutable — `refunded_amount` is incremented; `amount`/`method` editable via `adjustPayment` |
-| **Deletion** | Hard, but only in one place: `cancelOrder` deletes the *credit* payment rows after reversing their ledger effect. Cash payments are never deleted. |
+| **Lifecycle** | `refunded_amount` is incremented; `amount` and `method` never change. A wrong payment is replaced through its receipt ([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) |
+| **Deletion** | Hard in one place: `cancelOrder` deletes the *credit* payment rows after reversing their ledger effect. A replaced cash payment is soft-deleted, never removed. |
 | **The two flags that matter** | `is_auto_reversible = true` marks a **store-credit** payment: it settles debt but moved no cash, so it is excluded from refunds, from `cashReceived()`, and from the payments list endpoint. `refunded_amount` is the running counter every refundability check reads. |
 | **Scopes** | `cashOnly()` = `is_auto_reversible = false` · `creditOnly()` = true |
 | ⚠️ | No index on `order_id` beyond the FK's implicit one, and no `(tenant_id, paid_at)` index despite the dashboard filtering on `paid_at`. 🔍 |
@@ -209,7 +209,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Common** | `user_id?` SET NULL, `type` ENUM, `amount` DECIMAL(10,2), `description?`, `reference_type?` (string), `reference_id?` (string) |
 | **Timestamps** | `datetimes(6)` — microsecond precision, required for feed ordering |
 | **Indexes** | `(tenant_id, customer_id)`, `(tenant_id, created_at)` |
-| **Lifecycle** | **Append-only**, with exactly two sanctioned in-place edits (ADR-006): `adjustPayment` and `adjustOrderCharge` |
+| **Lifecycle** | **Append-only** ([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) |
 | **Deletion** | **Never** by application code |
 | **`type` enum (DB)** | `ORDER_CHARGE`, `PAYMENT`, `CREDIT_APPLY`, `CREDIT_CONSUMED`, `REVERSAL`, `PURCHASE_CHARGE`, `PURCHASE_REVERSAL`, `SUPPLIER_PAYMENT`, `REFUND`, `SUPPLIER_PAYMENT_REVERSAL` |
 
@@ -432,7 +432,7 @@ ledger × customer_id / created_at, products × name, customers × name / phone)
 | `purchase_order_items`² | `orders` (narrowly) | `expenses.created_by_name` |
 | | `payments` (`refunded_amount`) | `products.opening_quantity` |
 
-¹ except the two ADR-006 correction paths · ² no edit endpoint exists, but nothing enforces it
+¹ by convention, no trigger enforces it (ADR-012) · ² no edit endpoint exists, but nothing enforces it
 
 ### Leftover SQLite portability code
 

@@ -48,6 +48,9 @@ class CashSheetController extends Controller
             'user:id,name',
             'lines.customer:id,name',
             'lines.payments.order:id,invoice_number,deleted_at',
+            'lines.receipt.payments.order:id,invoice_number,deleted_at',
+            'lines.receipt.replaces',
+            'lines.receipt.user:id,name,role',
         ]));
     }
 

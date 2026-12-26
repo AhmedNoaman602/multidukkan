@@ -24,6 +24,7 @@ class LedgerEntry extends Model
     'description',
     'reference_id',
     'reference_type',
+    'receipt_id',
 ];
 
     protected $casts = [
@@ -45,6 +46,7 @@ class LedgerEntry extends Model
     'PURCHASE_REVERSAL',
     'SUPPLIER_PAYMENT',
     'SUPPLIER_OPENING_CREDIT',
+    'RECEIPT_REVERSAL',
 ];
 
     public function tenant()
@@ -63,6 +65,22 @@ class LedgerEntry extends Model
     {
         return $this->belongsTo(User::class);
     }
+    public function receipt()
+    {
+        return $this->belongsTo(CustomerReceipt::class, 'receipt_id');
+    }
+
+    /**
+     * For whereNotExists: the entry's receipt was replaced. Its rows and its reversal add up to
+     * zero on one day, so a list may leave them all out; a balance reads every row.
+     */
+    public static function receiptReplaced(): \Closure
+    {
+        return fn ($receipt) => $receipt->from('customer_receipts')
+            ->whereColumn('customer_receipts.id', 'ledger_entries.receipt_id')
+            ->whereNotNull('customer_receipts.deleted_at');
+    }
+
     // public function reference()
     // {
     //     return $this->morphTo();

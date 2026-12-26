@@ -5,11 +5,12 @@ namespace App\Models;
 use App\Models\Concerns\ScopedToTenant;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Payment extends Model
 {
     /** @use HasFactory<\Database\Factories\PaymentFactory> */
-    use HasFactory, ScopedToTenant;
+    use HasFactory, ScopedToTenant, SoftDeletes;
     protected $fillable = [
         'tenant_id',
         'order_id',
@@ -22,6 +23,7 @@ class Payment extends Model
         'payment_reference',
         'customer_return_id',
         'cash_sheet_line_id',
+        'receipt_id',
     ];
 
     protected $casts = [
@@ -47,6 +49,21 @@ class Payment extends Model
     public function customerReturn()
     {
         return $this->belongsTo(CustomerReturn::class);
+    }
+
+    public function receipt()
+    {
+        return $this->belongsTo(CustomerReceipt::class, 'receipt_id');
+    }
+
+    /** Why this payment's money is already settled, so its receipt can't be split again. */
+    public function settledReason(): ?string
+    {
+        return match (true) {
+            (bool) $this->order?->trashed() => 'cancelled',
+            $this->refunded_amount > 0      => 'refunded',
+            default                         => null,
+        };
     }
 
     public function scopeCashOnly($query)

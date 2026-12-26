@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\CustomerReceipt;
 use App\Models\InventoryTransaction;
+use App\Models\LedgerEntry;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\StockTransfer;
@@ -48,7 +51,8 @@ class AuditLogController extends Controller
 
         $ledgerQuery = DB::table('ledger_entries')
             ->selectRAW('id, type, amount, description, reference_type, reference_id, customer_id, "ledger" as source, null as quantity , null as product_id, null as warehouse_id, user_id, Case WHEN entity_type = "supplier" THEN entity_id ELSE null END as supplier_id, null as changes, created_at, null as batch_id, null as item_count')
-            ->where('tenant_id', $user->tenant_id);
+            ->where('tenant_id', $user->tenant_id)
+            ->whereNotExists(LedgerEntry::receiptReplaced());
 
         $applyDateRange($ledgerQuery);
 
@@ -116,6 +120,18 @@ class AuditLogController extends Controller
         $auditOrderIds = $auditRows->where('reference_type', Order::class)->pluck('reference_id')->filter()->unique();
         $auditOrderNames = Order::whereIn('id', $auditOrderIds)->pluck('invoice_number', 'id');
 
+        $auditPaymentIds = $auditRows->where('reference_type', Payment::class)->pluck('reference_id')->filter()->unique();
+        $auditPaymentNames = Payment::withTrashed()->whereIn('id', $auditPaymentIds)
+            ->with('order:id,invoice_number')
+            ->get()
+            ->mapWithKeys(fn ($p) => [$p->id => $p->order?->invoice_number]);
+
+        $auditReceiptIds = $auditRows->where('reference_type', CustomerReceipt::class)->pluck('reference_id')->filter()->unique();
+        $auditReceiptNames = CustomerReceipt::withTrashed()->whereIn('id', $auditReceiptIds)
+            ->with('customer:id,name')
+            ->get()
+            ->mapWithKeys(fn ($r) => [$r->id => $r->customer?->name]);
+
         $auditPurchaseOrderIds = $auditRows->where('reference_type', PurchaseOrder::class)->pluck('reference_id')->filter()->unique();
         $auditPurchaseOrderNames = PurchaseOrder::whereIn('id', $auditPurchaseOrderIds)->pluck('invoice_number', 'id');
 
@@ -128,7 +144,7 @@ class AuditLogController extends Controller
         $data = $rows->map(function ($row) use (
             $customers, $suppliers, $products, $warehouses, $users,
             $auditProductNames, $auditCustomerNames, $auditSupplierNames, $auditStoreNames, $auditOrderNames, $auditPurchaseOrderNames,
-            $auditTransferNames
+            $auditTransferNames, $auditPaymentNames, $auditReceiptNames
         ) {
             $auditableType = null;
             $entityName = null;
@@ -141,6 +157,8 @@ class AuditLogController extends Controller
                     Supplier::class      => $auditSupplierNames[$row->reference_id] ?? null,
                     Store::class         => $auditStoreNames[$row->reference_id] ?? null,
                     Order::class         => $auditOrderNames[$row->reference_id] ?? null,
+                    Payment::class       => $auditPaymentNames[$row->reference_id] ?? null,
+                    CustomerReceipt::class => $auditReceiptNames[$row->reference_id] ?? null,
                     PurchaseOrder::class => $auditPurchaseOrderNames[$row->reference_id] ?? null,
                     StockTransfer::class => $auditTransferNames[$row->reference_id] ?? null,
                     default              => null,

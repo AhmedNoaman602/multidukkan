@@ -73,6 +73,7 @@ class CustomerStatementService
             ->where('ledger_entries.customer_id', $customerId)
             ->whereIn('ledger_entries.type', [...LedgerService::CUSTOMER_DEBIT_TYPES, ...LedgerService::CUSTOMER_CREDIT_TYPES])
             ->where($this->ledger->datedBetween($from, $to))
+            ->whereNotExists(LedgerEntry::receiptReplaced())
             ->leftJoin('payments as p', fn ($join) => $join
                 ->on('p.id', '=', 'ledger_entries.reference_id')
                 ->where('ledger_entries.reference_type', 'payment'))
