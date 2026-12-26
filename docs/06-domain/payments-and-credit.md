@@ -46,7 +46,7 @@ The daily cash sheet: many customers' payments typed on one screen and saved as 
 - **One request, one transaction, one Idempotency-Key** (`CashSheetService`): every line is saved or none is. Each line runs the same logic as `/payments/auto` (`PaymentService::applyAuto`, oldest-first, leftover → credit). All customers on the sheet are locked first **in id order**, so two sheets can't deadlock. A refused line answers 422 on `lines.N.*`.
 - `sheet_date` = the payment day of every line (same `PaymentDate` rule). Up to 200 lines; the same customer may appear twice.
 - **Tables:** `cash_sheets` (tenant, store, user, `sheet_date`, `total`) and `cash_sheet_lines` (customer, amount, method, position, `credit_amount`). `payments.cash_sheet_line_id` links each payment a line made. `credit_amount` is stored as a number, so a later refund can't change what a past sheet says went to credit; only correcting the line's receipt does. `idempotency_keys.cash_sheet_id` lets a retry of an all-credit sheet (no payment rows) still find its sheet.
-- **Reading:** `GET /cash-sheets` (date filters like the orders list, 10 per page, newest first) and `GET /cash-sheets/{id}` (lines + the invoices each paid). Invoices are shown **as the payment is now** (amount, `refunded_amount`, `invoice_cancelled`), while the line's `amount` / `credit_amount` change only when its receipt is corrected. `CashSheetPolicy`: admins see every store's sheets, store users only their store's.
+- **Reading:** `GET /cash-sheets` (date filters like the orders list, 10 per page, newest first) and `GET /cash-sheets/{id}` (lines + the invoices each paid + each line's `receipt`, null for lines saved before receipts existed). Invoices are shown **as the payment is now** (amount, `refunded_amount`, `invoice_cancelled`), while the line's `amount` / `credit_amount` change only when its receipt is corrected. `CashSheetPolicy`: admins see every store's sheets, store users only their store's.
 - Sheets have no edit or delete endpoint of their own. Correcting a line's receipt updates the line and the sheet's total ([Correcting a receipt](#correcting-a-receipt)).
 
 ## Receipts (`customer_receipts`, added 2026-12)
@@ -67,11 +67,11 @@ A `Payment` is a piece of money on one invoice. A **receipt** is what the custom
 - A refund or a cancelled invoice does not change the receipt: it says what was received.
 - A receipt is never used to compute a balance; that stays with the ledger.
 - `source` keeps the split order: `balance` and `sheet` paid the oldest invoice first, `invoice` and `sale` paid the chosen one first.
-- No screen shows receipts yet; the balance page comes next.
+- `CustomerReceiptResource` sends them to the balance page (`GET /customers/{id}/receipts`) and with each cash sheet line: `edited` (the last change), `can_edit` and `edit_blocked`.
 
 ### Correcting a receipt
 
-`PATCH /receipts/{receipt}` (amount, method, reference; tenant admins only) → `PaymentService::editReceipt`. The old receipt is undone and a new one replaces it, in one transaction ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)):
+`PATCH /receipts/{receipt}` (amount, method, reference) → `PaymentService::editReceipt`. The old receipt is undone and a new one replaces it, in one transaction ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)):
 
 ```
 before   receipt A 500   200 -> invoice 12, 250 -> invoice 15, 50 credit
@@ -80,6 +80,7 @@ after    receipt A       soft-deleted with its payments, RECEIPT_REVERSAL 500
          receipt B 300   200 -> invoice 12, 100 -> invoice 15   (replaces_receipt_id = A)
 ```
 
+- **Who** (`CustomerReceiptPolicy`): the owner, any payment. A manager, their store's payments, except what the owner recorded or corrected. Staff, only what they recorded or last corrected themselves in their store, on the day it was received (shop time). Both pages read the same rule through `can_edit`.
 - **Split:** in the order of `source`, as above. The chosen invoice is read from the original receipt. If only the method or the reference changes, the same pieces are copied and no money moves.
 - **Kept:** the day the money was received, the store, the customer and the `source`. `user_id` is who corrected it.
 - **Spent credit stays:** if 30 of the 50 credit was already used, 30 stays as credit and the rest is split. Below 30 is refused.
