@@ -32,7 +32,8 @@ Rules that come with it:
 - **Hidden, not lost:** the statement and the credit total skip a replaced receipt's entries together with their reversal (`LedgerEntry::receiptReplaced()`). `getBalance` counts all of them, and they cancel out.
 - **Only the amount moves money:** if just the method or the reference changes, the new receipt copies the same pieces to the same invoices.
 - **Refused** when a piece was refunded, when its invoice was cancelled, or when the new amount is below the credit already spent from it. A receipt that someone else already replaced answers 409.
-- **History:** one `audit_logs` row with the old and new values, and who changed them. Tenant admins only.
+- **History:** one `audit_logs` row with the old and new values, and who changed them.
+- **Who** (changed 2026-12-26, before it was tenant admins only): the owner, any payment; a manager, their store's payments except what the owner recorded or corrected; staff, only their own, on the day it was received. A cashier could record 500, lower it to 300 later and keep the difference, so staff get only the time to fix a typing mistake.
 
 Other corrections already append and do not change: cancelling an order (`REVERSAL`), cancelling a purchase (`PURCHASE_REVERSAL`), refunds (`REFUND`).
 

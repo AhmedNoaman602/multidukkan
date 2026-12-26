@@ -109,9 +109,9 @@ class ReceiptEditTest extends TestCase
         return Order::findOrFail($id);
     }
 
-    private function pay(float $amount, array $data = []): CustomerReceipt
+    private function pay(float $amount, array $data = [], ?User $as = null): CustomerReceipt
     {
-        $this->actingAs($this->admin)->postJson('/api/payments/auto', $data + [
+        $this->actingAs($as ?? $this->admin)->postJson('/api/payments/auto', $data + [
             'customer_id' => $this->customer->id, 'amount' => $amount, 'method' => 'cash',
         ])->assertCreated();
 
@@ -690,17 +690,74 @@ class ReceiptEditTest extends TestCase
         $this->assertReceiptIs($this->newReceipt($receipt), 100, [$own->id => 100], 0);
     }
 
-    public function test_only_the_owner_of_this_shop_can_correct_a_payment(): void
+    public function test_the_owner_corrects_any_payment_but_never_another_shops(): void
     {
-        $this->invoice(200);
-        $receipt  = $this->pay(150);
+        $order    = $this->invoice(200);
+        $receipt  = $this->pay(150, as: $this->user('store_staff', $this->store->id));
         $stranger = User::factory()->create([
             'tenant_id' => Tenant::factory()->create()->id, 'role' => 'tenant_admin', 'store_id' => null,
         ]);
+        $this->travel(3)->days();
 
-        $this->assertRefused($receipt, ['amount' => 100], 403, as: $this->user('store_manager', $this->store->id));
-        $this->assertRefused($receipt, ['amount' => 100], 403, as: $this->user('store_staff', $this->store->id));
         $this->assertRefused($receipt, ['amount' => 100], 404, as: $stranger);
+
+        $this->edit($receipt, ['amount' => 100], $this->admin)->assertOk();
+        $this->assertReceiptIs($this->newReceipt($receipt), 100, [$order->id => 100], 0);
+    }
+
+    public function test_a_manager_corrects_the_payments_of_their_store(): void
+    {
+        $order      = $this->invoice(200);
+        $manager    = $this->user('store_manager', $this->store->id);
+        $otherStore = Store::factory()->create(['tenant_id' => $this->tenant->id])->id;
+        $receipt    = $this->pay(150, as: $this->user('store_staff', $this->store->id));
+        $elsewhere  = $this->pay(20, as: $this->user('store_staff', $otherStore));
+        $this->travel(3)->days();
+
+        $this->edit($receipt, ['amount' => 100], $manager)->assertOk();
+
+        $new = $this->newReceipt($receipt);
+        $this->assertReceiptIs($new, 100, [$order->id => 100], 0);
+        $this->assertSame($manager->id, $new->user_id);
+        $this->assertSame($manager->id, AuditLog::where('auditable_type', CustomerReceipt::class)->sole()->user_id);
+
+        $this->assertRefused($elsewhere, ['amount' => 10], 403, as: $manager);
+    }
+
+    public function test_only_the_owner_changes_what_the_owner_recorded_or_corrected(): void
+    {
+        $this->invoice(200);
+        $staff   = $this->user('store_staff', $this->store->id);
+        $manager = $this->user('store_manager', $this->store->id);
+
+        $recorded = $this->pay(50);
+        $this->assertSame($this->store->id, $recorded->store_id);
+        $this->assertRefused($recorded, ['amount' => 40], 403, as: $manager);
+
+        $receipt = $this->pay(100, as: $staff);
+        $this->edit($receipt, ['amount' => 80], $this->admin)->assertOk();
+        $corrected = $this->newReceipt($receipt);
+        $this->assertRefused($corrected, ['amount' => 60], 403, as: $manager);
+        $this->assertRefused($corrected, ['amount' => 60], 403, as: $staff);
+    }
+
+    // 01:00 in the shop on the 20th is still the 19th in UTC.
+    public function test_staff_correct_only_their_own_payment_and_only_that_day(): void
+    {
+        $order  = $this->invoice(200);
+        $staff  = $this->user('store_staff', $this->store->id);
+        $mine   = $this->pay(150, as: $staff);
+        $theirs = $this->pay(20, as: $this->user('store_staff', $this->store->id));
+
+        $this->assertRefused($theirs, ['amount' => 10], 403, as: $staff);
+
+        $this->travelTo(Carbon::parse('2026-12-19 23:59:00', LocalDateRange::businessTimezone()));
+        $this->edit($mine, ['amount' => 100], $staff)->assertOk();
+        $new = $this->newReceipt($mine);
+        $this->assertReceiptIs($new, 100, [$order->id => 100], 0);
+
+        $this->travelTo(Carbon::parse('2026-12-20 01:00:00', LocalDateRange::businessTimezone()));
+        $this->assertRefused($new, ['amount' => 90], 403, as: $staff);
     }
 
     public function test_a_correction_needs_a_real_amount_and_method(): void

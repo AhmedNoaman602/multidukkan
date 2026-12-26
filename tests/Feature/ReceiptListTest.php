@@ -247,16 +247,21 @@ class ReceiptListTest extends TestCase
         $this->patchJson("/api/receipts/{$receipt->id}", ['amount' => 150, 'method' => 'cash'])->assertStatus(422);
     }
 
-    public function test_managers_and_staff_see_the_payments_but_only_the_owner_can_correct_them(): void
+    public function test_everyone_sees_the_payments_and_which_of_them_they_can_correct(): void
     {
-        $this->pay(80);
+        $this->invoice(500);
+        $staff   = $this->user('store_staff', $this->store->id);
+        $manager = $this->user('store_manager', $this->store->id);
 
-        $this->list()->assertOk()->assertJsonPath('data.0.can_edit', true);
-        foreach (['store_manager', 'store_staff'] as $role) {
-            $this->list($this->user($role, $this->store->id))->assertOk()
-                ->assertJsonCount(1, 'data')
-                ->assertJsonPath('data.0.can_edit', false);
-        }
+        $byOwner   = $this->pay(80)->id;
+        $byStaff   = $this->payOnSheet(70, $staff)->id;
+        $byManager = $this->payOnSheet(60, $manager)->id;
+
+        $canEdit = fn (User $user) => collect($this->list($user)->assertOk()->json('data'))->pluck('can_edit', 'id')->all();
+
+        $this->assertSame([$byManager => true, $byStaff => true, $byOwner => true], $canEdit($this->admin));
+        $this->assertSame([$byManager => true, $byStaff => true, $byOwner => false], $canEdit($manager));
+        $this->assertSame([$byManager => false, $byStaff => true, $byOwner => false], $canEdit($staff));
     }
 
     public function test_only_this_customers_payments_and_only_for_their_shop(): void

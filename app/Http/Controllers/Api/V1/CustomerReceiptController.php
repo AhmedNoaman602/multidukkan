@@ -17,7 +17,7 @@ class CustomerReceiptController extends Controller
         'payments.order:id,invoice_number,deleted_at',
         'cashSheetLine.cashSheet',
         'replaces',
-        'user:id,name',
+        'user:id,name,role',
     ];
 
     public function __construct(protected PaymentService $payments) {}
