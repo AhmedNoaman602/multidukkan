@@ -853,6 +853,25 @@ class ConcurrencyTest extends TestCase
         $this->assertEquals(300, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
 
+    /** The same for a supplier: the retry waits on the key, then gets the child's payment back. */
+    public function test_two_simultaneous_supplier_payments_with_one_key_save_one_payment(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $key  = (string) \Illuminate\Support\Str::uuid();
+        $body = ['supplier_id' => $supplier->id, 'amount' => 60, 'method' => 'cash'];
+
+        $child = $this->startChild([['op' => 'supplier_payment', 'data' => $body + ['idempotency_key' => $key]]], holdSeconds: 3);
+        $retry = $this->queued(fn () => $this->payWithKey('/api/supplier-payments', $body, $key));
+        $this->finish($child);
+
+        $retry->assertStatus(201);
+        $this->assertSame(1, DB::table('supplier_receipts')->count());
+        $this->assertSame(1, DB::table('supplier_payments')->where('supplier_id', $supplier->id)->count());
+        $this->assertSame(DB::table('supplier_payments')->where('supplier_id', $supplier->id)->value('id'), $retry->json('payments.0.id'));
+        $this->assertEquals(40, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
+    }
+
     /**
      * Same key, different customer: the two requests share no customer lock, so only the key's
      * unique index can make the second wait. It must wait, then be refused with 409.

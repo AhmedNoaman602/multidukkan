@@ -110,7 +110,7 @@ class LedgerService
      */
     public function applySupplierPayment(array $data): LedgerEntry
     {
-        return LedgerEntry::create([
+        return $this->createDated([
             'tenant_id'      => $data['tenant_id'],
             'supplier_id'    => $data['supplier_id'],
             'entity_type'    => 'supplier',
@@ -124,7 +124,8 @@ class LedgerService
             'description' => isset($data['invoice_number'])
                 ? 'Payment for purchase order ' . $data['invoice_number']
                 : 'Payment kept as credit',
-        ]);
+            'supplier_receipt_id' => $data['supplier_receipt_id'] ?? null,
+        ], $data['dated_at'] ?? null);
     }
 
     /** Supplier credit used to pay a purchase order; pairs with that payment's SUPPLIER_PAYMENT. */

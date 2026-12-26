@@ -3,80 +3,106 @@
 namespace App\Services;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
+use App\Models\SupplierReceipt;
 use App\Models\SupplierRefund;
 use App\Models\User;
 use App\Models\PurchaseOrder;
+use App\Support\LocalDateRange;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Services\LedgerService;
 use Illuminate\Validation\ValidationException;
 class SupplierPaymentService
 {
-    public function __construct(protected LedgerService $ledger){}
+    public function __construct(
+        protected LedgerService $ledger,
+        protected IdempotencyService $idempotency,
+    ) {}
+
+    public function processSupplierPayment(array $data , User $user) : array {
+        return DB::transaction(function () use ($data , $user) {
+            $idempotency = $this->idempotency->reserve($user, $data['idempotency_key'] ?? null, 'supplier_payment', $this->keyDetails($data));
+            if ($idempotency?->payment_ids !== null) {
+                return SupplierPayment::withTrashed()->whereKey($idempotency->payment_ids)->orderBy('id')->get()->all();
+            }
+
+            $supplier = Supplier::where('tenant_id', $user->tenant_id)->whereKey($data['supplier_id'])->lockForUpdate()->firstOrFail();
+
+            $receipt  = $this->applyPayment($supplier, $data, $user, LocalDateRange::paidAtFor($data['paid_on'] ?? null));
+            $payments = $receipt->payments->all();
+
+            $idempotency?->update(['payment_ids' => array_map(fn (SupplierPayment $p) => $p->id, $payments)]);
+
+            return $payments;
+        }, attempts: 3);
+    }
 
     /**
      * Same rules as customer payments: the chosen purchase order first, then the oldest unpaid
      * ones, and whatever is left is kept as credit with the supplier (a row with no purchase order).
+     * No transaction of its own: the caller holds one and has locked the supplier.
      */
-    public function processSupplierPayment(array $data , User $user) : array {
-        return DB::transaction(function () use ($data , $user) {
-            Supplier::where('tenant_id', $user->tenant_id)->whereKey($data['supplier_id'])->lockForUpdate()->firstOrFail();
+    public function applyPayment(Supplier $supplier, array $data, User $user, CarbonInterface $paidAt): SupplierReceipt
+    {
+        $chosen = empty($data['purchase_order_id']) ? null : $this->lockChosenPurchase($supplier, (int) $data['purchase_order_id']);
+        $amount = round((float) $data['amount'], 2);
+        $plan   = $this->split($supplier->tenant_id, $supplier->id, $chosen, $amount, true);
 
-            $supplierId = (int) $data['supplier_id'];
-            $remaining  = round((float) $data['amount'], 2);
-            $payments   = [];
-            $chosenId   = null;
+        $receipt = SupplierReceipt::create([
+            'tenant_id'   => $supplier->tenant_id,
+            'supplier_id' => $supplier->id,
+            'user_id'     => $user->id,
+            'amount'      => $amount,
+            'method'      => $data['method'],
+            'paid_at'     => $paidAt,
+            'source'      => $chosen === null ? SupplierReceipt::SOURCE_BALANCE : SupplierReceipt::SOURCE_PURCHASE,
+        ]);
 
-            if (!empty($data['purchase_order_id'])) {
-                $order = PurchaseOrder::lockForUpdate()->findOrFail($data['purchase_order_id']);
+        $payments = [];
 
-                if ((int) $order->supplier_id !== $supplierId) {
-                    throw ValidationException::withMessages([
-                        'purchase_order_id' => __('messages.purchase_order_supplier_mismatch')
-                    ]);
-                }
+        foreach ($plan['allocations'] as ['order' => $order, 'amount' => $piece]) {
+            $payments[] = $this->recordPayment($order, $supplier->id, $piece, $data['method'], $user, $receipt);
+        }
 
-                $orderOwed = $this->owedOn($order);
+        if ($plan['leftover'] > 0) {
+            $payments[] = $this->recordPayment(null, $supplier->id, $plan['leftover'], $data['method'], $user, $receipt);
+        }
 
-                if ($orderOwed <= 0) {
-                    throw ValidationException::withMessages([
-                        'amount' => __('messages.order_already_fully_paid'),
-                    ]);
-                }
+        return $receipt->setRelation('payments', new Collection($payments));
+    }
 
-                $applyAmount = min($remaining, $orderOwed);
-                $payments[]  = $this->recordPayment($order, $supplierId, $applyAmount, $data['method'], $user);
-                $remaining   = round($remaining - $applyAmount, 2);
-                $chosenId    = $order->id;
-            }
+    private function lockChosenPurchase(Supplier $supplier, int $purchaseOrderId): PurchaseOrder
+    {
+        $order = PurchaseOrder::lockForUpdate()->findOrFail($purchaseOrderId);
 
-            if ($remaining > 0) {
-                $orders = PurchaseOrder::where('supplier_id', $supplierId)
-                    ->where('tenant_id', $user->tenant_id)
-                    ->when($chosenId !== null, fn ($query) => $query->whereKeyNot($chosenId))
-                    ->whereUnpaid()
-                    ->orderBy('created_at')
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get();
+        if ((int) $order->supplier_id !== $supplier->id) {
+            throw ValidationException::withMessages([
+                'purchase_order_id' => __('messages.purchase_order_supplier_mismatch')
+            ]);
+        }
 
-                foreach ($orders as $order) {
-                    if ($remaining <= 0) break;
+        if ($this->owedOn($order) <= 0) {
+            throw ValidationException::withMessages([
+                'amount' => __('messages.order_already_fully_paid'),
+            ]);
+        }
 
-                    $orderOwed = $this->owedOn($order);
-                    if ($orderOwed <= 0) continue;
+        return $order;
+    }
 
-                    $applyAmount = min($remaining, $orderOwed);
-                    $payments[]  = $this->recordPayment($order, $supplierId, $applyAmount, $data['method'], $user);
-                    $remaining   = round($remaining - $applyAmount, 2);
-                }
-            }
-
-            if ($remaining > 0) {
-                $payments[] = $this->recordPayment(null, $supplierId, $remaining, $data['method'], $user);
-            }
-
-            return $payments;
-        });
+    /**
+     * The details a retry must repeat. Keep the order: it is part of the hash.
+     */
+    private function keyDetails(array $data): array
+    {
+        return [
+            'supplier_id'       => (int) $data['supplier_id'],
+            'purchase_order_id' => isset($data['purchase_order_id']) ? (int) $data['purchase_order_id'] : null,
+            'amount'            => number_format((float) $data['amount'], 2, '.', ''),
+            'method'            => $data['method'],
+            'paid_on'           => $data['paid_on'] ?? null,
+        ];
     }
 
     /**
@@ -186,19 +212,25 @@ class SupplierPaymentService
      */
     public function allocatePurchaseOrderFirst(PurchaseOrder $order, float $amount, bool $lock): array
     {
+        return $this->split($order->tenant_id, $order->supplier_id, $order, $amount, $lock);
+    }
+
+    /** The chosen purchase order first, if there is one, then the other unpaid ones oldest first. */
+    private function split(int $tenantId, int $supplierId, ?PurchaseOrder $chosen, float $amount, bool $lock): array
+    {
         $remaining   = round($amount, 2);
         $allocations = [];
 
-        $others = PurchaseOrder::where('tenant_id', $order->tenant_id)
-            ->where('supplier_id', $order->supplier_id)
-            ->whereKeyNot($order->id)
+        $others = PurchaseOrder::where('tenant_id', $tenantId)
+            ->where('supplier_id', $supplierId)
+            ->when($chosen !== null, fn ($query) => $query->whereKeyNot($chosen->id))
             ->whereUnpaid()
             ->orderBy('created_at')
             ->orderBy('id')
             ->when($lock, fn ($query) => $query->lockForUpdate())
             ->get();
 
-        foreach ([$order, ...$others] as $candidate) {
+        foreach (array_filter([$chosen, ...$others]) as $candidate) {
             if ($remaining <= 0) break;
 
             $owed = $this->owedOn($candidate);
@@ -296,24 +328,28 @@ class SupplierPaymentService
         return round($order->total - $alreadyPaid, 2);
     }
 
-    private function recordPayment(?PurchaseOrder $order, int $supplierId, float $amount, string $method, User $user): SupplierPayment
+    /** A payment made from our credit has no receipt: no money changed hands. */
+    private function recordPayment(?PurchaseOrder $order, int $supplierId, float $amount, string $method, User $user, ?SupplierReceipt $receipt = null): SupplierPayment
     {
         $payment = SupplierPayment::create([
-            'tenant_id'         => $user->tenant_id,
-            'purchase_order_id' => $order?->id,
-            'supplier_id'       => $supplierId,
-            'amount'            => $amount,
-            'method'            => $method,
-            'paid_at'           => now(),
+            'tenant_id'           => $user->tenant_id,
+            'purchase_order_id'   => $order?->id,
+            'supplier_id'         => $supplierId,
+            'supplier_receipt_id' => $receipt?->id,
+            'amount'              => $amount,
+            'method'              => $method,
+            'paid_at'             => $receipt?->paid_at ?? now(),
         ]);
 
         $this->ledger->applySupplierPayment([
-            'tenant_id'      => $user->tenant_id,
-            'supplier_id'    => $supplierId,
-            'payment_id'     => $payment->id,
-            'amount'         => $amount,
-            'invoice_number' => $order?->invoice_number,
-            'user_id'        => $user->id,
+            'tenant_id'           => $user->tenant_id,
+            'supplier_id'         => $supplierId,
+            'payment_id'          => $payment->id,
+            'supplier_receipt_id' => $receipt?->id,
+            'amount'              => $amount,
+            'invoice_number'      => $order?->invoice_number,
+            'user_id'             => $user->id,
+            'dated_at'            => $receipt?->paid_at,
         ]);
 
         return $payment;

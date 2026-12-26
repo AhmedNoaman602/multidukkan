@@ -195,4 +195,20 @@ class LocalDateRange
     {
         return Carbon::now($timezone)->startOfDay();
     }
+
+    /**
+     * The moment a payment is saved at: now for today (or no date), else 23:59:59 local of
+     * the chosen day, so it sorts after that day's invoices. Whole seconds: paid_at has none,
+     * and the ledger row must match it exactly.
+     */
+    public static function paidAtFor(?string $date): CarbonInterface
+    {
+        $timezone = self::businessTimezone();
+
+        if ($date === null || $date >= self::today($timezone)->toDateString()) {
+            return now();
+        }
+
+        return Carbon::parse("$date 23:59:59", $timezone)->utc();
+    }
 }

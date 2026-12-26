@@ -42,7 +42,7 @@ class CashSheetService
                 ->keyBy('id');
 
             $sheetDate = $data['sheet_date'] ?? LocalDateRange::today(LocalDateRange::businessTimezone())->toDateString();
-            $paidAt    = $this->payments->paidAtFor($sheetDate);
+            $paidAt    = LocalDateRange::paidAtFor($sheetDate);
 
             $sheet = CashSheet::create([
                 'tenant_id'  => $user->tenant_id,

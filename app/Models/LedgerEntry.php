@@ -25,6 +25,7 @@ class LedgerEntry extends Model
     'reference_id',
     'reference_type',
     'receipt_id',
+    'supplier_receipt_id',
 ];
 
     protected $casts = [

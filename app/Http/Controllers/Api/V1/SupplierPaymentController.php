@@ -24,9 +24,9 @@ class SupplierPaymentController extends Controller
         ->whereNotIn('method', ['credit', 'return_offset'])
         ->tap(fn($q) => LocalDateRange::apply($q, $request->merge([
             'date_exact' => $request->input('date'),
-        ]), 'created_at', LocalDateRange::businessTimezone()))
+        ]), 'paid_at', LocalDateRange::businessTimezone()))
         ->with('supplier:id,name', 'purchaseOrder:id,supplier_id')
-        ->orderBy('created_at', 'desc')
+        ->orderBy('paid_at', 'desc')
         ->get();
 
         return response()->json([
