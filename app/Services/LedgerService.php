@@ -8,6 +8,7 @@ use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
+use App\Models\SupplierPayment;
 use App\Models\User;
 use App\Support\LocalDateRange;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -839,6 +840,53 @@ public function restoreCredit(array $data): LedgerEntry
             Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
             2
         );
+
+        return round($order->total - $alreadyPaid, 2);
+    }
+
+    /**
+     * Where an amount paid to a supplier would go, nothing written: $first if given, then his
+     * other unpaid purchase orders oldest first. With $lock the caller is in a transaction
+     * holding the supplier lock, and the lock of $first.
+     *
+     * @return array{allocations: list<array{order: PurchaseOrder, amount: float}>, leftover: float}
+     */
+    public function allocateOldestPurchasesFirst(int $tenantId, int $supplierId, float $amount, bool $lock, ?PurchaseOrder $first = null): array
+    {
+        $remaining   = round($amount, 2);
+        $allocations = [];
+
+        $others = PurchaseOrder::where('tenant_id', $tenantId)
+            ->where('supplier_id', $supplierId)
+            ->when($first !== null, fn ($query) => $query->whereKeyNot($first->id))
+            ->whereUnpaid()
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get();
+
+        foreach (array_filter([$first, ...$others]) as $candidate) {
+            if ($remaining <= 0) break;
+
+            $owed = $this->owedOnPurchase($candidate);
+            if ($owed <= 0) continue;
+
+            $amountForOrder = min($remaining, $owed);
+            $allocations[]  = ['order' => $candidate, 'amount' => $amountForOrder];
+            $remaining      = round($remaining - $amountForOrder, 2);
+        }
+
+        return ['allocations' => $allocations, 'leftover' => $remaining];
+    }
+
+    public function allocatePurchaseOrderFirst(PurchaseOrder $order, float $amount, bool $lock): array
+    {
+        return $this->allocateOldestPurchasesFirst($order->tenant_id, $order->supplier_id, $amount, $lock, $order);
+    }
+
+    public function owedOnPurchase(PurchaseOrder $order): float
+    {
+        $alreadyPaid = round((float) SupplierPayment::where('purchase_order_id', $order->id)->sum('amount'), 2);
 
         return round($order->total - $alreadyPaid, 2);
     }

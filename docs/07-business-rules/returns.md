@@ -88,7 +88,7 @@ The owner sends goods back to a supplier from **one purchase order**. The goods 
 | The location must hold the stock | `ensureStock` |
 | Value per line: the amount typed, else *quantity × price paid*. It may be **above** the price paid (the supplier sometimes credits today's price) | `plan` |
 
-**Where the value goes:** its own purchase order first, then the supplier's other unpaid purchase orders, oldest first (`SupplierPaymentService::allocatePurchaseOrderFirst`). The rest is kept as **credit** with the supplier (used automatically on the next purchase order) or taken as **cash**.
+**Where the value goes:** its own purchase order first, then the supplier's other unpaid purchase orders, oldest first (`LedgerService::allocatePurchaseOrderFirst`). The rest is kept as **credit** with the supplier (used automatically on the next purchase order) or taken as **cash**.
 
 | Part | Rows written |
 |---|---|

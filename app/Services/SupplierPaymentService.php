@@ -47,7 +47,7 @@ class SupplierPaymentService
     {
         $chosen = empty($data['purchase_order_id']) ? null : $this->lockChosenPurchase($supplier, (int) $data['purchase_order_id']);
         $amount = round((float) $data['amount'], 2);
-        $plan   = $this->split($supplier->tenant_id, $supplier->id, $chosen, $amount, true);
+        $plan   = $this->ledger->allocateOldestPurchasesFirst($supplier->tenant_id, $supplier->id, $amount, true, $chosen);
 
         $receipt = SupplierReceipt::create([
             'tenant_id'   => $supplier->tenant_id,
@@ -82,7 +82,7 @@ class SupplierPaymentService
             ]);
         }
 
-        if ($this->owedOn($order) <= 0) {
+        if ($this->ledger->owedOnPurchase($order) <= 0) {
             throw ValidationException::withMessages([
                 'amount' => __('messages.order_already_fully_paid'),
             ]);
@@ -204,47 +204,6 @@ class SupplierPaymentService
     }
 
     /**
-     * Where an amount settling this purchase order would go, nothing written: the order's own
-     * remaining amount first, then the supplier's other unpaid orders oldest first. With $lock
-     * the caller is in a transaction holding the supplier and order locks.
-     *
-     * @return array{allocations: list<array{order: PurchaseOrder, amount: float}>, leftover: float}
-     */
-    public function allocatePurchaseOrderFirst(PurchaseOrder $order, float $amount, bool $lock): array
-    {
-        return $this->split($order->tenant_id, $order->supplier_id, $order, $amount, $lock);
-    }
-
-    /** The chosen purchase order first, if there is one, then the other unpaid ones oldest first. */
-    private function split(int $tenantId, int $supplierId, ?PurchaseOrder $chosen, float $amount, bool $lock): array
-    {
-        $remaining   = round($amount, 2);
-        $allocations = [];
-
-        $others = PurchaseOrder::where('tenant_id', $tenantId)
-            ->where('supplier_id', $supplierId)
-            ->when($chosen !== null, fn ($query) => $query->whereKeyNot($chosen->id))
-            ->whereUnpaid()
-            ->orderBy('created_at')
-            ->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())
-            ->get();
-
-        foreach (array_filter([$chosen, ...$others]) as $candidate) {
-            if ($remaining <= 0) break;
-
-            $owed = $this->owedOn($candidate);
-            if ($owed <= 0) continue;
-
-            $amountForOrder = min($remaining, $owed);
-            $allocations[]  = ['order' => $candidate, 'amount' => $amountForOrder];
-            $remaining      = round($remaining - $amountForOrder, 2);
-        }
-
-        return ['allocations' => $allocations, 'leftover' => $remaining];
-    }
-
-    /**
      * The supplier hands back money we held as credit with him. Capped at that credit, read
      * under the supplier lock so a concurrent purchase, payment or refund can't change it
      * between the check and the write.
@@ -319,13 +278,6 @@ class SupplierPaymentService
 
             return $refund;
         }, attempts: 3);
-    }
-
-    private function owedOn(PurchaseOrder $order): float
-    {
-        $alreadyPaid = round((float) SupplierPayment::where('purchase_order_id', $order->id)->sum('amount'), 2);
-
-        return round($order->total - $alreadyPaid, 2);
     }
 
     /** A payment made from our credit has no receipt: no money changed hands. */

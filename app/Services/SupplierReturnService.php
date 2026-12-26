@@ -26,7 +26,6 @@ class SupplierReturnService
     public function __construct(
         protected LedgerService $ledger,
         protected InventoryService $inventory,
-        protected SupplierPaymentService $supplierPayments,
     ) {}
 
     /**
@@ -236,7 +235,7 @@ class SupplierReturnService
         });
 
         $totalValue = round($lines->sum(fn ($item) => (int) round($item['amount'] * 100)) / 100, 2);
-        $allocation = $this->supplierPayments->allocatePurchaseOrderFirst($purchaseOrder, $totalValue, $lock);
+        $allocation = $this->ledger->allocatePurchaseOrderFirst($purchaseOrder, $totalValue, $lock);
 
         $this->ensureStock($lines, $lock);
 
