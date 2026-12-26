@@ -126,6 +126,7 @@ public function summary(Customer $customer)
 $sales         = $orders->reject(fn ($o) => $o->isOpening());
 $totalOrdered  = $sales->sum('total');
 $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->count();
+$lost         = $this->ledger->lostToCorrections($tenantId, $customer->id);
 
 
     $payments = Payment::where('customer_id', $customer->id)
@@ -157,7 +158,7 @@ $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->cou
             'unpaid_orders' => $unpaidOrders,
             'total_ordered'   => round($totalOrdered, 2),
         ],
-        'orders' => $orders->map(function ($o) use ($user) {
+        'orders' => $orders->map(function ($o) use ($user, $lost) {
     $total = $o->total;
     $paid            = $o->settledAmount();
     $amountRemaining = max(0, round($total - $paid, 2));
@@ -170,6 +171,7 @@ $unpaidOrders = $orders->filter(fn ($o) => $o->settledAmount() < $o->total)->cou
         'paid'             => round(min($paid, $total), 2),
         'amount_remaining' => $amountRemaining,
         'status'           => $amountRemaining > 0 ? 'unpaid' : 'paid',
+        'unpaid_after_correction' => $amountRemaining > 0 && round($paid + ($lost[$o->id] ?? 0), 2) >= $total,
         'can_view'         => $user->can('view', $o),
         'order_date'       => $o->order_date,
         'refundable'       => $o->cashReceived(),

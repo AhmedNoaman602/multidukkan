@@ -732,6 +732,31 @@ public function restoreCredit(array $data): LedgerEntry
         return max(0, round($unpaid - $this->getBalance($tenantId, $customerId), 2));
     }
 
+    /**
+     * What each invoice lost when payments were corrected: the original pieces minus the ones there now.
+     *
+     * @return array<int, float> order id => amount
+     */
+    public function lostToCorrections(int $tenantId, int $customerId): array
+    {
+        return Payment::withTrashed()
+            ->join('customer_receipts', 'customer_receipts.id', '=', 'payments.receipt_id')
+            ->where('payments.tenant_id', $tenantId)
+            ->where('payments.customer_id', $customerId)
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $original) => $original
+                    ->whereNotNull('payments.deleted_at')
+                    ->whereNull('customer_receipts.replaces_receipt_id'))
+                ->orWhere(fn (Builder $current) => $current
+                    ->whereNull('payments.deleted_at')
+                    ->whereNotNull('customer_receipts.replaces_receipt_id')))
+            ->groupBy('payments.order_id')
+            ->selectRaw('payments.order_id, SUM(CASE WHEN payments.deleted_at IS NULL THEN -payments.amount ELSE payments.amount END) as lost')
+            ->pluck('lost', 'order_id')
+            ->map(fn ($lost) => round((float) $lost, 2))
+            ->all();
+    }
+
     public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array
     {
         $remaining   = round($amount, 2);

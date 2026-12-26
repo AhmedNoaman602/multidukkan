@@ -88,6 +88,7 @@ after    receipt A       soft-deleted with its payments, RECEIPT_REVERSAL 500
 - **Two people at once:** the same correction sent twice is saved once; a different one on an already replaced receipt answers 409. Refunding a replaced payment answers 422 and asks to reload.
 - **Cash sheet:** the line points to the new receipt and takes its amount, method and credit, and the sheet's total changes by the difference.
 - **History:** one `audit_logs` row with the old and new values.
+- **Later payments stay where they are**, so an invoice that was fully paid can owe money again. The customer summary marks it with `unpaid_after_correction`: unpaid now, but it would be fully paid if no payment had been corrected (`LedgerService::lostToCorrections`, original pieces minus the current ones). It is a reason to show, never part of a balance.
 
 ## Credit
 
