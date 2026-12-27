@@ -203,7 +203,7 @@ class SupplierController extends Controller
         'balance'         => $ledger->getSupplierBalance($tenantId, $supplier->id),
         'available_credit' => $ledger->supplierAvailableCredit($tenantId, $supplier->id),
         'purchase_orders' => PurchaseOrderResource::collection($supplier->purchaseOrders()
-        ->with(['items', 'items.product', 'supplierPayments'])
+        ->with(['supplier', 'items.product', 'items.warehouse', 'supplierPayments'])
         ->orderByDesc('created_at')
         ->get()),
         'total_products' => $productsResource->count(),

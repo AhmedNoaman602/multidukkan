@@ -107,7 +107,7 @@ class SupplierStatementEndpointTest extends TestCase
             ->assertJsonCount(2, 'data.rows')
             ->assertJsonPath('data.rows.0', [
                 'date' => '2026-12-03', 'kind' => 'purchase', 'document' => $po->invoice_number, 'method' => null,
-                'debit' => '500.00', 'credit' => '0.00', 'balance' => '500.00', 'amount' => null,
+                'debit' => '500.00', 'credit' => '0.00', 'balance' => '500.00', 'amount' => null, 'edited' => false,
             ])
             ->assertJsonPath('data.rows.1.kind', 'payment')
             ->assertJsonPath('data.rows.1.method', 'cash')

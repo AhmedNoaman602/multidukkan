@@ -36,6 +36,7 @@ class SupplierStatementService
                 'credit'   => max(0, -$net),
                 'balance'  => $balance,
                 'amount'   => $document['amount'],
+                'edited'   => $document['edited'],
             ];
         }
 
@@ -70,6 +71,8 @@ class SupplierStatementService
             ->where('ledger_entries.entity_type', 'supplier')
             ->where('ledger_entries.entity_id', $supplierId)
             ->where($this->ledger->datedBetween($from, $to))
+            ->whereNotExists(LedgerEntry::supplierReceiptReplaced())
+            ->leftJoin('supplier_receipts as rc', 'rc.id', '=', 'ledger_entries.supplier_receipt_id')
             ->leftJoin('supplier_payments as sp', fn ($join) => $join
                 ->on('sp.id', '=', 'ledger_entries.reference_id')
                 ->where('ledger_entries.reference_type', 'supplier_payment'))
@@ -105,6 +108,7 @@ class SupplierStatementService
                 'po.order_date',
                 'po.kind as purchase_kind',
                 'sr.return_number',
+                'rc.replaces_receipt_id',
             ]);
     }
 
@@ -152,6 +156,7 @@ class SupplierStatementService
                     'debit'    => $note ? 0 : $debit,
                     'credit'   => $note ? 0 : $credit,
                     'amount'   => $note ? $credit : null,
+                    'edited'   => $kind === 'payment' && $first->replaces_receipt_id !== null,
                 ];
             })
             ->sortBy([['date', 'asc'], ['first_id', 'asc']])

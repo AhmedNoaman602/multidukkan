@@ -550,13 +550,14 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
 
         if ($supplierId) {
             $query->where('entity_type', 'supplier')
-                  ->where('entity_id', $supplierId);
+                  ->where('entity_id', $supplierId)
+                  ->whereNotExists(LedgerEntry::supplierReceiptReplaced());
         } else {
-            $query->where('customer_id', $customerId);
+            $query->where('customer_id', $customerId)
+                  ->whereNotExists(LedgerEntry::receiptReplaced());
         }
 
-        return $query->whereNotExists(LedgerEntry::receiptReplaced())
-            ->orderByDesc('created_at')
+        return $query->orderByDesc('created_at')
             ->orderByDesc('id')
             ->paginate(10, ['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
     }

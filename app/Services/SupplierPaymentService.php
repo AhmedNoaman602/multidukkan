@@ -293,7 +293,7 @@ class SupplierPaymentService
             }
 
             if ($locked->purchase_order_id === null
-                && $this->ledger->supplierAvailableCredit($locked->tenant_id, $locked->supplier_id) < (float) $locked->amount) {
+                && $this->ledger->unspentSupplierCredit($locked->tenant_id, $locked->supplier_id) < (float) $locked->amount) {
                 throw new \InvalidArgumentException(__('messages.supplier_credit_already_used'));
             }
 

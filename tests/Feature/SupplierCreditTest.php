@@ -272,6 +272,42 @@ class SupplierCreditTest extends TestCase
         $this->assertEquals(-100, $this->balance());
     }
 
+    public function test_an_unused_advance_payment_can_be_reversed_while_another_purchase_is_unpaid(): void
+    {
+        $poId = $this->purchase(200);
+        $this->pay(200)->assertStatus(201);
+        $this->pay(100)->assertStatus(201);
+        $this->reverse(SupplierPayment::where('purchase_order_id', $poId)->value('id'))->assertOk();
+        $this->assertEquals(100, $this->balance());
+        $creditId = $this->creditRow()->id;
+
+        $this->reverse($creditId)->assertOk();
+
+        $this->assertSoftDeleted('supplier_payments', ['id' => $creditId]);
+        $this->assertEquals(200, $this->balance());
+    }
+
+    public function test_a_used_advance_payment_stays_refused_while_another_purchase_is_unpaid(): void
+    {
+        $poId = $this->purchase(200);
+        $this->pay(200)->assertStatus(201);
+        $this->pay(100)->assertStatus(201);
+        $creditId = $this->creditRow()->id;
+        $this->purchase(80);
+        $this->reverse(SupplierPayment::where('purchase_order_id', $poId)->value('id'))->assertOk();
+
+        $this->reverse($creditId)->assertStatus(422);
+
+        $this->assertDatabaseHas('supplier_payments', ['id' => $creditId, 'deleted_at' => null]);
+        $this->assertSame(1, $this->ledgerCount('SUPPLIER_PAYMENT_REVERSAL'));
+        $this->assertEquals(180, $this->balance());
+    }
+
+    private function reverse(int $paymentId): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($this->user)->deleteJson("/api/supplier-payments/{$paymentId}");
+    }
+
     // ── Totals ──
 
     public function test_the_payments_list_counts_only_money_paid_not_credit_used(): void
