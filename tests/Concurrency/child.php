@@ -25,6 +25,7 @@ use App\Services\PaymentService;
 use App\Services\PurchaseOrderService;
 use App\Services\SupplierPaymentService;
 use App\Services\SupplierReturnService;
+use App\Services\SupplierSheetService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -50,6 +51,7 @@ $run = fn (array $step) => match ($step['op']) {
     'lock_stock'     => app(InventoryService::class)->lockRows($step['data']['product_ids'], $step['data']['warehouse_ids']),
     'purchase_cancel' => app(PurchaseOrderService::class)->cancelPurchaseOrder(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $user),
     'supplier_payment' => app(SupplierPaymentService::class)->processSupplierPayment($step['data'], $user),
+    'supplier_sheet' => app(SupplierSheetService::class)->create($step['data'], $user),
     'edit_supplier_receipt' => app(SupplierPaymentService::class)->editReceipt(SupplierReceipt::findOrFail($step['data']['receipt_id']), $step['data'], $user),
     'supplier_payment_reverse' => app(SupplierPaymentService::class)->reversePayment(SupplierPayment::findOrFail($step['data']['payment_id']), $user),
     'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),

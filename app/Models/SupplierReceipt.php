@@ -17,6 +17,7 @@ class SupplierReceipt extends Model
 
     const SOURCE_BALANCE  = 'balance';
     const SOURCE_PURCHASE = 'purchase';
+    const SOURCE_SHEET    = 'sheet';
 
     protected $fillable = [
         'tenant_id',

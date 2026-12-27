@@ -1182,4 +1182,62 @@ class ConcurrencyTest extends TestCase
         $correction->assertStatus(422);
         $this->assertSupplierIs($supplier, [100.0], 0, -40);
     }
+
+    // ── Supplier sheets ──
+
+    private function sheetLine(Supplier $supplier, float $amount): array
+    {
+        return ['supplier_id' => $supplier->id, 'amount' => $amount, 'method' => 'cash'];
+    }
+
+    /** Typed in opposite order: the second sheet waits on the first supplier, then both save. */
+    public function test_two_supplier_sheets_sharing_suppliers_both_save(): void
+    {
+        [$delta, $nile] = Supplier::factory()->count(2)->create(['tenant_id' => $this->tenant->id])->all();
+        $this->purchaseOf($delta, 10, 10);
+
+        $child = $this->startChild([['op' => 'supplier_sheet', 'data' => [
+            'lines' => [$this->sheetLine($nile, 30), $this->sheetLine($delta, 60)],
+        ]]], holdSeconds: 3);
+        $sheet = $this->queued(fn () => $this->actingAs($this->user)->postJson('/api/supplier-sheets', [
+            'lines' => [$this->sheetLine($delta, 60), $this->sheetLine($nile, 20)],
+        ]));
+        $this->finish($child);
+
+        // 100 owed: the child's 60 pays first, this sheet's 60 pays the last 40 and keeps 20.
+        $sheet->assertCreated()->assertJsonPath('data.lines.0.receipt.credit_amount', '20.00');
+        $this->assertSame([2, 4], [DB::table('supplier_sheets')->count(), DB::table('supplier_sheet_lines')->count()]);
+        $this->assertSupplierIs($delta, [30.0, 60.0, 60.0, 20.0], 0, -20);
+        $this->assertSupplierIs($nile, [30.0, 60.0, 60.0, 20.0], 0, -50);
+    }
+
+    public function test_the_same_supplier_sheet_sent_twice_at_once_is_saved_once(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $lines    = [$this->sheetLine($supplier, 100)];
+
+        $child = $this->startChild([['op' => 'supplier_sheet', 'data' => ['lines' => $lines, 'idempotency_key' => 'sheet-1']]], holdSeconds: 3);
+        $again = $this->queued(fn () => $this->actingAs($this->user)
+            ->withHeaders(['Idempotency-Key' => 'sheet-1'])
+            ->postJson('/api/supplier-sheets', ['lines' => $lines]));
+        $this->finish($child);
+
+        $again->assertCreated()->assertJsonPath('data.id', DB::table('supplier_sheets')->sole()->id);
+        $this->assertSupplierIs($supplier, [100.0], 0, -100);
+    }
+
+    /** 100 owed and paid, corrected to 40 while a sheet pays 50 more: the sheet pays the 60 owed again. */
+    public function test_a_supplier_sheet_waiting_on_a_correction_pays_what_is_owed_after_it(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 100);
+
+        $child = $this->startChild([$this->supplierCorrectionStep($receipt, 40)], holdSeconds: 3);
+        $sheet = $this->queued(fn () => $this->actingAs($this->user)->postJson('/api/supplier-sheets', ['lines' => [$this->sheetLine($supplier, 50)]]));
+        $this->finish($child);
+
+        $sheet->assertCreated()->assertJsonPath('data.lines.0.receipt.credit_amount', '0.00');
+        $this->assertSupplierIs($supplier, [40.0, 50.0], 1, 10);
+    }
 }

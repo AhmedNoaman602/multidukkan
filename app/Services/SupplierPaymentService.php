@@ -45,7 +45,7 @@ class SupplierPaymentService
      * ones, and whatever is left is kept as credit with the supplier (a row with no purchase order).
      * No transaction of its own: the caller holds one and has locked the supplier.
      */
-    public function applyPayment(Supplier $supplier, array $data, User $user, CarbonInterface $paidAt): SupplierReceipt
+    public function applyPayment(Supplier $supplier, array $data, User $user, CarbonInterface $paidAt, ?string $source = null): SupplierReceipt
     {
         $chosen = empty($data['purchase_order_id']) ? null : $this->lockChosenPurchase($supplier, (int) $data['purchase_order_id']);
         $amount = round((float) $data['amount'], 2);
@@ -58,7 +58,7 @@ class SupplierPaymentService
             'amount'      => $amount,
             'method'      => $data['method'],
             'paid_at'     => $paidAt,
-            'source'      => $chosen === null ? SupplierReceipt::SOURCE_BALANCE : SupplierReceipt::SOURCE_PURCHASE,
+            'source'      => $source ?? ($chosen === null ? SupplierReceipt::SOURCE_BALANCE : SupplierReceipt::SOURCE_PURCHASE),
         ]);
 
         return $this->recordPieces($receipt, $plan['allocations'], $plan['leftover'], $user, $paidAt);
