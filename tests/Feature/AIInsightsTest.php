@@ -142,4 +142,16 @@ class AIInsightsTest extends TestCase
 
         $this->assertEquals($reported, $this->insightQuantities());
     }
+
+    public function test_managers_and_staff_cannot_read_the_whole_business_sales(): void
+    {
+        $this->sell($this->product('مسمار', 12), [3, 12, 24]);
+
+        foreach (['store_manager', 'store_staff'] as $role) {
+            $user = User::factory()->create(['tenant_id' => $this->tenant->id, 'store_id' => $this->store->id, 'role' => $role]);
+            $this->actingAs($user)->getJson('/api/ai/insights')->assertForbidden();
+        }
+
+        $this->assertSame([], $this->sentSalesData);
+    }
 }
