@@ -6,6 +6,7 @@ use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\SupplierReceipt;
 use App\Models\SupplierRefund;
+use App\Models\SupplierSheet;
 use App\Models\User;
 use App\Models\PurchaseOrder;
 use App\Support\LocalDateRange;
@@ -132,6 +133,12 @@ class SupplierPaymentService
                 'replaces_receipt_id' => $old->id,
             ]);
             $this->recordPieces($new, $allocations, $credit, $user, $paidAt);
+
+            $line = $old->sheetLine;
+            if ($line !== null) {
+                $line->update(['supplier_receipt_id' => $new->id]);
+                SupplierSheet::whereKey($line->supplier_sheet_id)->increment('total', round($amount - (float) $old->amount, 2));
+            }
 
             AuditLog::create([
                 'tenant_id'      => $new->tenant_id,

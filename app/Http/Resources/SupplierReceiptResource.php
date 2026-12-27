@@ -16,6 +16,7 @@ class SupplierReceiptResource extends JsonResource
             'credit_amount'       => $this->whenLoaded('payments', fn () => number_format(
                 (float) $this->payments->whereNull('purchase_order_id')->sum('amount'), 2, '.', ''
             )),
+            'reversed_amount'     => $this->whenLoaded('payments', fn () => number_format($this->reversedAmount(), 2, '.', '')),
             'method'              => $this->method,
             'paid_at'             => $this->paid_at,
             'source'              => $this->source,

@@ -60,9 +60,20 @@ class SupplierReceipt extends Model
         return $this->belongsTo(self::class, 'replaces_receipt_id')->withTrashed();
     }
 
+    public function sheetLine()
+    {
+        return $this->hasOne(SupplierSheetLine::class);
+    }
+
+    /** A reversed payment is soft-deleted, so it is what the remaining payments fall short by. */
+    public function reversedAmount(): float
+    {
+        return round((float) $this->amount - (float) $this->payments->sum('amount'), 2);
+    }
+
     /** Why it can't be corrected: one reversed payment is enough. Null when it can. */
     public function editBlocked(): ?string
     {
-        return round((float) $this->payments->sum('amount'), 2) === round((float) $this->amount, 2) ? null : 'reversed';
+        return $this->reversedAmount() === 0.0 ? null : 'reversed';
     }
 }

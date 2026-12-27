@@ -1240,4 +1240,23 @@ class ConcurrencyTest extends TestCase
         $sheet->assertCreated()->assertJsonPath('data.lines.0.receipt.credit_amount', '0.00');
         $this->assertSupplierIs($supplier, [40.0, 50.0], 1, 10);
     }
+
+    /** Two suppliers, so only the sheet's own row makes the second correction wait: 180 - 20 - 30. */
+    public function test_two_lines_of_one_supplier_sheet_corrected_at_once_both_move_its_total(): void
+    {
+        [$delta, $nile] = Supplier::factory()->count(2)->create(['tenant_id' => $this->tenant->id])->all();
+        $this->actingAs($this->user)->postJson('/api/supplier-sheets', [
+            'lines' => [$this->sheetLine($delta, 100), $this->sheetLine($nile, 80)],
+        ])->assertCreated();
+        [$first, $second] = DB::table('supplier_sheet_lines')->orderBy('position')->pluck('supplier_receipt_id')->all();
+
+        $child      = $this->startChild([$this->supplierCorrectionStep($first, 80)], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correctSupplier($second, 50));
+        $this->finish($child);
+
+        $correction->assertOk();
+        $this->assertEquals(130, DB::table('supplier_sheets')->sole()->total);
+        $this->assertSupplierIs($delta, [80.0, 50.0], 2, -80);
+        $this->assertSupplierIs($nile, [80.0, 50.0], 2, -50);
+    }
 }
