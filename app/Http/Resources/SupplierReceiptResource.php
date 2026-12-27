@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Collection;
 
 class SupplierReceiptResource extends JsonResource
 {
@@ -21,15 +22,47 @@ class SupplierReceiptResource extends JsonResource
             'paid_at'             => $this->paid_at,
             'source'              => $this->source,
             'replaces_receipt_id' => $this->replaces_receipt_id,
-            'purchases'           => $this->whenLoaded('payments', fn () => $this->payments->whereNotNull('purchase_order_id')->map(fn ($payment) => [
+            'purchases'           => $this->whenLoaded('payments', fn () => $this->pieces()->whereNotNull('purchase_order_id')->map(fn ($payment) => [
                 'payment_id'        => $payment->id,
                 'purchase_order_id' => $payment->purchase_order_id,
                 'invoice_number'    => $payment->purchaseOrder?->invoice_number,
                 'amount'            => number_format((float) $payment->amount, 2, '.', ''),
+                'cancelled'         => $payment->trashed(),
             ])->values()->all()),
-            'edited'              => $this->whenLoaded('replaces', fn () => $this->edited()),
+            'credit'              => $this->whenLoaded('cancelledPayments', fn () => $this->credit()),
+            'sheet'               => $this->whenLoaded('sheetLine', fn () => $this->sheet()),
+            'edited'              =>$this->whenLoaded('replaces', fn () => $this->edited()),
             'can_edit'            => $request->user()->can('update', $this->resource),
             'edit_blocked'        => $this->whenLoaded('payments', fn () => $this->editBlocked()),
+        ];
+    }
+
+    /** The payments in the order they were made, with the cancelled ones where they are loaded. */
+    private function pieces(): Collection
+    {
+        return $this->relationLoaded('cancelledPayments')
+            ? $this->payments->concat($this->cancelledPayments)->sortBy('id')
+            : $this->payments;
+    }
+
+    private function credit(): ?array
+    {
+        $payment = $this->pieces()->whereNull('purchase_order_id')->first();
+
+        return $payment === null ? null : [
+            'payment_id' => $payment->id,
+            'amount'     => number_format((float) $payment->amount, 2, '.', ''),
+            'cancelled'  => $payment->trashed(),
+        ];
+    }
+
+    private function sheet(): ?array
+    {
+        $sheet = $this->sheetLine?->sheet;
+
+        return $sheet === null ? null : [
+            'id'         => $sheet->id,
+            'sheet_date' => $sheet->sheet_date->toDateString(),
         ];
     }
 

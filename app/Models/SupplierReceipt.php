@@ -50,6 +50,12 @@ class SupplierReceipt extends Model
         return $this->hasMany(SupplierPayment::class)->orderBy('id');
     }
 
+    /** The reversed ones, only for a live receipt: correcting one soft-deletes its payments too. */
+    public function cancelledPayments()
+    {
+        return $this->hasMany(SupplierPayment::class)->onlyTrashed()->orderBy('id');
+    }
+
     public function ledgerEntries()
     {
         return $this->hasMany(LedgerEntry::class)->orderBy('id');

@@ -152,6 +152,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/suppliers/{supplier}/ledger',  [LedgerEntryController::class, 'supplierHistory']);
     Route::get('/suppliers/{supplier}/statement', [LedgerEntryController::class, 'supplierStatement']);
     Route::get('/suppliers/{supplier}/summary', [SupplierController::class, 'summary']);
+    Route::get('/suppliers/{supplier}/receipts', [SupplierReceiptController::class, 'index']);
 
     Route::post('/supplier-payments', [SupplierPaymentController::class, 'store']);
     Route::get('/supplier-payments', [SupplierPaymentController::class, 'index']);
