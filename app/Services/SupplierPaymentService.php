@@ -62,11 +62,11 @@ class SupplierPaymentService
         $payments = [];
 
         foreach ($plan['allocations'] as ['order' => $order, 'amount' => $piece]) {
-            $payments[] = $this->recordPayment($order, $supplier->id, $piece, $data['method'], $user, $receipt);
+            $payments[] = $this->recordPayment($order, $supplier->id, $piece, $data['method'], $user, $receipt, $paidAt);
         }
 
         if ($plan['leftover'] > 0) {
-            $payments[] = $this->recordPayment(null, $supplier->id, $plan['leftover'], $data['method'], $user, $receipt);
+            $payments[] = $this->recordPayment(null, $supplier->id, $plan['leftover'], $data['method'], $user, $receipt, $paidAt);
         }
 
         return $receipt->setRelation('payments', new Collection($payments));
@@ -280,8 +280,11 @@ class SupplierPaymentService
         }, attempts: 3);
     }
 
-    /** A payment made from our credit has no receipt: no money changed hands. */
-    private function recordPayment(?PurchaseOrder $order, int $supplierId, float $amount, string $method, User $user, ?SupplierReceipt $receipt = null): SupplierPayment
+    /**
+     * A payment made from our credit has no receipt: no money changed hands. $paidAt is passed
+     * on its own because the receipt keeps whole seconds and the ledger sorts by the fraction.
+     */
+    private function recordPayment(?PurchaseOrder $order, int $supplierId, float $amount, string $method, User $user, ?SupplierReceipt $receipt = null, ?CarbonInterface $paidAt = null): SupplierPayment
     {
         $payment = SupplierPayment::create([
             'tenant_id'           => $user->tenant_id,
@@ -290,7 +293,7 @@ class SupplierPaymentService
             'supplier_receipt_id' => $receipt?->id,
             'amount'              => $amount,
             'method'              => $method,
-            'paid_at'             => $receipt?->paid_at ?? now(),
+            'paid_at'             => $paidAt ?? now(),
         ]);
 
         $this->ledger->applySupplierPayment([
@@ -301,7 +304,7 @@ class SupplierPaymentService
             'amount'              => $amount,
             'invoice_number'      => $order?->invoice_number,
             'user_id'             => $user->id,
-            'dated_at'            => $receipt?->paid_at,
+            'dated_at'            => $paidAt,
         ]);
 
         return $payment;

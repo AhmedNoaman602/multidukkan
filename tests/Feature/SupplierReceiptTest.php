@@ -135,6 +135,18 @@ class SupplierReceiptTest extends TestCase
         $this->assertEquals(150, $this->balance());
     }
 
+    public function test_a_purchase_and_its_payment_in_the_same_second_keep_their_order(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-19 12:00:10.300000', $this->tz));
+        $this->purchase(200);
+        $this->travelTo(Carbon::parse('2026-12-19 12:00:10.800000', $this->tz));
+        $this->pay(200)->assertCreated();
+
+        $entries = LedgerEntry::where('supplier_id', $this->supplier->id)->orderBy('created_at')->get();
+        $this->assertSame(['PURCHASE_CHARGE', 'SUPPLIER_PAYMENT'], $entries->pluck('type')->all());
+        $this->assertSame(['10.300000', '10.800000'], $entries->map(fn ($entry) => $entry->created_at->format('s.u'))->all());
+    }
+
     public function test_credit_spent_on_a_new_purchase_has_no_receipt(): void
     {
         $this->pay(300)->assertCreated();
