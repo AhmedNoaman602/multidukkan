@@ -1,6 +1,7 @@
 <?php
 
 namespace App\Services;
+use App\Models\AuditLog;
 use App\Models\Supplier;
 use App\Models\SupplierPayment;
 use App\Models\SupplierReceipt;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use App\Services\LedgerService;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 class SupplierPaymentService
 {
     public function __construct(
@@ -59,17 +61,122 @@ class SupplierPaymentService
             'source'      => $chosen === null ? SupplierReceipt::SOURCE_BALANCE : SupplierReceipt::SOURCE_PURCHASE,
         ]);
 
+        return $this->recordPieces($receipt, $plan['allocations'], $plan['leftover'], $user, $paidAt);
+    }
+
+    /** Replaces a receipt with a corrected one: undo first, so the purchases owe again, then split. */
+    public function editReceipt(SupplierReceipt $receipt, array $data, User $user): SupplierReceipt
+    {
+        return DB::transaction(function () use ($receipt, $data, $user) {
+            $supplier = Supplier::where('tenant_id', $receipt->tenant_id)->whereKey($receipt->supplier_id)->lockForUpdate()->firstOrFail();
+            $old      = SupplierReceipt::withTrashed()->lockForUpdate()->findOrFail($receipt->id);
+
+            $amount  = round((float) $data['amount'], 2);
+            $wanted  = ['amount' => number_format($amount, 2, '.', ''), 'method' => $data['method']];
+            $current = $old->only(array_keys($wanted));
+
+            if ($old->trashed()) {
+                $replacement = SupplierReceipt::where('replaces_receipt_id', $old->id)->first();
+                if ($replacement?->only(array_keys($wanted)) !== $wanted) {
+                    throw new ConflictHttpException(__('messages.receipt_changed'));
+                }
+
+                return $replacement;
+            }
+
+            $pieces = $old->payments()->lockForUpdate()->get();
+            if ($old->setRelation('payments', $pieces)->editBlocked() !== null) {
+                throw ValidationException::withMessages(['payment' => __('messages.supplier_receipt_reversed')]);
+            }
+
+            if ($current === $wanted) {
+                return $old;
+            }
+
+            $chosenId  = $this->chosenPurchaseId($old);
+            $orderIds  = $pieces->pluck('purchase_order_id')->push($chosenId)->filter();
+            $purchases = PurchaseOrder::whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
+            $oldCredit  = round((float) $pieces->whereNull('purchase_order_id')->sum('amount'), 2);
+            $usedCredit = max(0, round($oldCredit - $this->ledger->unspentSupplierCredit($old->tenant_id, $supplier->id), 2));
+            if ($amount < $usedCredit) {
+                throw ValidationException::withMessages([
+                    'amount' => __('messages.receipt_credit_used', ['used' => number_format($usedCredit, 2, '.', '')]),
+                ]);
+            }
+
+            $paidAt = $old->ledgerEntries()->firstOrFail()->created_at;
+            $this->ledger->reverseSupplierReceipt($old, $user, $paidAt);
+            $old->payments()->delete();
+            $old->delete();
+
+            if ($current['amount'] === $wanted['amount']) {
+                $allocations = $pieces->whereNotNull('purchase_order_id')
+                    ->map(fn (SupplierPayment $piece) => ['order' => $purchases[$piece->purchase_order_id], 'amount' => (float) $piece->amount])
+                    ->all();
+                $credit = $oldCredit;
+            } else {
+                $plan = $this->ledger->allocateOldestPurchasesFirst(
+                    $old->tenant_id, $supplier->id, round($amount - $usedCredit, 2), true, $purchases->get($chosenId)
+                );
+                $allocations = $plan['allocations'];
+                $credit      = round($usedCredit + $plan['leftover'], 2);
+            }
+
+            $new = SupplierReceipt::create($wanted + [
+                'tenant_id'           => $old->tenant_id,
+                'supplier_id'         => $old->supplier_id,
+                'user_id'             => $user->id,
+                'paid_at'             => $old->paid_at,
+                'source'              => $old->source,
+                'replaces_receipt_id' => $old->id,
+            ]);
+            $this->recordPieces($new, $allocations, $credit, $user, $paidAt);
+
+            AuditLog::create([
+                'tenant_id'      => $new->tenant_id,
+                'user_id'        => $user->id,
+                'auditable_type' => SupplierReceipt::class,
+                'auditable_id'   => $new->id,
+                'action'         => 'updated',
+                'changes'        => collect($wanted)
+                    ->reject(fn ($value, string $field) => $value === $current[$field])
+                    ->map(fn ($value, string $field) => [$current[$field], $value])
+                    ->all(),
+            ]);
+
+            return $new;
+        }, attempts: 3);
+    }
+
+    /** One payment per purchase, and one with no purchase for the credit. */
+    private function recordPieces(SupplierReceipt $receipt, array $allocations, float $credit, User $user, CarbonInterface $paidAt): SupplierReceipt
+    {
         $payments = [];
 
-        foreach ($plan['allocations'] as ['order' => $order, 'amount' => $piece]) {
-            $payments[] = $this->recordPayment($order, $supplier->id, $piece, $data['method'], $user, $receipt, $paidAt);
+        foreach ($allocations as ['order' => $order, 'amount' => $piece]) {
+            $payments[] = $this->recordPayment($order, $receipt->supplier_id, $piece, $receipt->method, $user, $receipt, $paidAt);
         }
 
-        if ($plan['leftover'] > 0) {
-            $payments[] = $this->recordPayment(null, $supplier->id, $plan['leftover'], $data['method'], $user, $receipt, $paidAt);
+        if ($credit > 0) {
+            $payments[] = $this->recordPayment(null, $receipt->supplier_id, $credit, $receipt->method, $user, $receipt, $paidAt);
         }
 
         return $receipt->setRelation('payments', new Collection($payments));
+    }
+
+    /** Read from the original receipt: a corrected one may hold only credit, with no purchase to read it from. */
+    private function chosenPurchaseId(SupplierReceipt $receipt): ?int
+    {
+        if ($receipt->source !== SupplierReceipt::SOURCE_PURCHASE) {
+            return null;
+        }
+
+        while ($receipt->replaces_receipt_id !== null) {
+            $receipt = SupplierReceipt::withTrashed()->findOrFail($receipt->replaces_receipt_id);
+        }
+
+        return $receipt->payments()->withTrashed()->value('purchase_order_id');
     }
 
     private function lockChosenPurchase(Supplier $supplier, int $purchaseOrderId): PurchaseOrder

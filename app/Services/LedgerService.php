@@ -9,6 +9,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
 use App\Models\SupplierPayment;
+use App\Models\SupplierReceipt;
 use App\Models\User;
 use App\Support\LocalDateRange;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -223,6 +224,23 @@ class LedgerService
         return max(0, round(-$this->getSupplierBalance($tenantId, $supplierId), 2));
     }
 
+    /** Credit not spent yet, even when an unpaid purchase hides it in the balance. */
+    public function unspentSupplierCredit(int $tenantId, int $supplierId): float
+    {
+        $settled = SupplierPayment::query()
+            ->selectRaw('purchase_order_id, SUM(amount) as settled')
+            ->where('supplier_id', $supplierId)
+            ->groupBy('purchase_order_id');
+
+        $unpaid = PurchaseOrder::where('purchase_orders.tenant_id', $tenantId)
+            ->where('purchase_orders.supplier_id', $supplierId)
+            ->leftJoinSub($settled, 's', 's.purchase_order_id', '=', 'purchase_orders.id')
+            ->selectRaw('COALESCE(SUM(GREATEST(purchase_orders.total - COALESCE(s.settled, 0), 0)), 0) as unpaid')
+            ->value('unpaid');
+
+        return max(0, round((float) $unpaid - $this->getSupplierBalance($tenantId, $supplierId), 2));
+    }
+
     /**
      * Reverse a supplier payment — full void only (no partial-refund concept for
      * supplier payments). Increases what's owed back to the supplier by the payment's
@@ -243,6 +261,25 @@ class LedgerService
             'reference_id'   => $data['payment_id'],
             'description' => 'Payment reversed' . (isset($data['invoice_number']) ? ' for purchase order ' . $data['invoice_number'] : ''),
         ]);
+    }
+
+    /** Undoes a whole supplier receipt with one opposite entry, at the moment its own entries have. */
+    public function reverseSupplierReceipt(SupplierReceipt $receipt, User $user, \DateTimeInterface $datedAt): LedgerEntry
+    {
+        return $this->createDated([
+            'tenant_id'           => $receipt->tenant_id,
+            'supplier_id'         => $receipt->supplier_id,
+            'entity_type'         => 'supplier',
+            'entity_id'           => $receipt->supplier_id,
+            'direction'           => 'debit',
+            'user_id'             => $user->id,
+            'type'                => 'SUPPLIER_RECEIPT_REVERSAL',
+            'amount'              => $receipt->amount,
+            'description'         => 'Payment corrected',
+            'reference_type'      => 'supplier_receipt',
+            'reference_id'        => $receipt->id,
+            'supplier_receipt_id' => $receipt->id,
+        ], $datedAt);
     }
 
     /**

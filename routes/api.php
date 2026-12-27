@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\UnitController;
 use App\Http\Controllers\Api\V1\PurchaseOrderController;
 use App\Http\Controllers\Api\V1\SupplierController;
 use App\Http\Controllers\Api\V1\SupplierPaymentController;
+use App\Http\Controllers\Api\V1\SupplierReceiptController;
 use App\Http\Controllers\Api\V1\SupplierReturnController;
 use App\Http\Controllers\Api\V1\SupplierRefundController;
 use App\Http\Controllers\Api\V1\ExpenseController;
@@ -154,6 +155,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::post('/supplier-payments', [SupplierPaymentController::class, 'store']);
     Route::get('/supplier-payments', [SupplierPaymentController::class, 'index']);
     Route::delete('/supplier-payments/{supplierPayment}', [SupplierPaymentController::class, 'destroy']);
+    Route::patch('/supplier-receipts/{supplierReceipt}', [SupplierReceiptController::class, 'update'])->withTrashed();
 
     Route::get('suppliers/{supplier}/products', [SupplierController::class, 'products']);
     Route::post('suppliers/{supplier}/products/bulk', [SupplierProductController::class, 'bulkAttach']);
