@@ -156,7 +156,6 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
 
     Route::post('/supplier-payments', [SupplierPaymentController::class, 'store']);
     Route::get('/supplier-payments', [SupplierPaymentController::class, 'index']);
-    Route::delete('/supplier-payments/{supplierPayment}', [SupplierPaymentController::class, 'destroy']);
     Route::patch('/supplier-receipts/{supplierReceipt}', [SupplierReceiptController::class, 'update'])->withTrashed();
     Route::delete('/supplier-receipts/{supplierReceipt}', [SupplierReceiptController::class, 'destroy'])->withTrashed();
     Route::get('/supplier-sheets', [SupplierSheetController::class, 'index']);

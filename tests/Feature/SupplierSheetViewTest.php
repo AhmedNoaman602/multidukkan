@@ -7,7 +7,6 @@ use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\Store;
 use App\Models\Supplier;
-use App\Models\SupplierPayment;
 use App\Models\SupplierReceipt;
 use App\Models\SupplierSheet;
 use App\Models\Tenant;
@@ -391,30 +390,5 @@ class SupplierSheetViewTest extends TestCase
         $this->cancel(SupplierReceipt::latest('id')->first()->id)->assertOk();
 
         $this->show($id)->assertJsonPath('data.total', '300.00');
-    }
-
-    public function test_a_partly_cancelled_payment_lowers_the_total_by_that_part_then_by_the_rest(): void
-    {
-        $this->purchase($this->delta, 200);
-        $id = $this->saveSheet([$this->line($this->delta, 500), $this->line($this->nile, 80)]);
-        [$onPurchase, $credit] = SupplierPayment::where('supplier_receipt_id', $this->receiptOn($id, 1))->orderBy('id')->pluck('id');
-
-        $this->deleteJson("/api/supplier-payments/{$onPurchase}")->assertSuccessful();
-
-        $this->show($id)
-            ->assertOk()
-            ->assertJsonPath('data.total', '380.00')
-            ->assertJsonPath('data.lines.*.receipt.amount', ['500.00', '80.00'])
-            ->assertJsonPath('data.lines.*.receipt.reversed_amount', ['200.00', '0.00'])
-            ->assertJsonPath('data.lines.*.receipt.edit_blocked', ['reversed', null])
-            ->assertJsonPath('data.lines.0.receipt.credit_amount', '300.00')
-            ->assertJsonCount(0, 'data.lines.0.receipt.purchases');
-
-        $this->correct($this->receiptOn($id, 1), 400)->assertStatus(422);
-        $this->show($id)->assertJsonPath('data.total', '380.00');
-        $this->assertDatabaseHas('supplier_payments', ['id' => $credit, 'deleted_at' => null]);
-
-        $this->cancel($this->receiptOn($id, 1))->assertOk();
-        $this->show($id)->assertJsonPath('data.total', '80.00');
     }
 }

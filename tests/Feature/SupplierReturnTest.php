@@ -272,17 +272,6 @@ class SupplierReturnTest extends TestCase
         $this->assertDatabaseHas('purchase_orders', ['id' => $po->id, 'deleted_at' => null]);
     }
 
-    public function test_a_return_offset_cannot_be_reversed_by_hand(): void
-    {
-        $po = $this->purchase(2);
-        $this->giveBack($po, 1)->assertStatus(201);
-        $offsetId = SupplierPayment::where('method', 'return_offset')->value('id');
-
-        $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$offsetId}")->assertStatus(422);
-
-        $this->assertDatabaseHas('supplier_payments', ['id' => $offsetId]);
-    }
-
     public function test_cannot_return_from_a_cancelled_purchase(): void
     {
         $po = $this->purchase(2);

@@ -12,7 +12,6 @@ use App\Models\CustomerReceipt;
 use App\Models\Order;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
-use App\Models\SupplierPayment;
 use App\Models\SupplierReceipt;
 use App\Models\SupplierRefund;
 use App\Models\User;
@@ -54,7 +53,6 @@ $run = fn (array $step) => match ($step['op']) {
     'supplier_sheet' => app(SupplierSheetService::class)->create($step['data'], $user),
     'edit_supplier_receipt' => app(SupplierPaymentService::class)->editReceipt(SupplierReceipt::findOrFail($step['data']['receipt_id']), $step['data'], $user),
     'cancel_supplier_receipt' => app(SupplierPaymentService::class)->cancelReceipt(SupplierReceipt::findOrFail($step['data']['receipt_id']), $user),
-    'supplier_payment_reverse' => app(SupplierPaymentService::class)->reversePayment(SupplierPayment::findOrFail($step['data']['payment_id']), $user),
     'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),
     'supplier_return' => app(SupplierReturnService::class)->create(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $step['data'], $user),
     'supplier_refund' => app(SupplierPaymentService::class)->receiveRefund(Supplier::findOrFail($step['data']['supplier_id']), $step['data'], $user),

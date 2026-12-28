@@ -55,7 +55,7 @@ class PurchaseOrderObserver
      *
      * Mirrors OrderObserver::deleting() — blocks cancellation while payments exist, so
      * reversing the full PURCHASE_CHARGE never leaves a SUPPLIER_PAYMENT credit floating
-     * with no PO to trace it to. Reverse the payments first (DELETE /supplier-payments/{id}).
+     * with no PO to trace it to. Cancel the payments first (DELETE /supplier-receipts/{id}).
      */
     public function deleting(PurchaseOrder $purchaseOrder): void
     {

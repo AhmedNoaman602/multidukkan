@@ -92,9 +92,9 @@ class SupplierReceiptListTest extends TestCase
             ->assertOk()->json('data');
     }
 
-    private function cancelPayment(SupplierPayment $payment): void
+    private function cancel(SupplierReceipt $receipt): void
     {
-        $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$payment->id}")->assertSuccessful();
+        $this->actingAs($this->admin)->deleteJson("/api/supplier-receipts/{$receipt->id}")->assertOk();
     }
 
     private function list(?User $as = null, int $page = 1, ?string $search = null): TestResponse
@@ -209,57 +209,42 @@ class SupplierReceiptListTest extends TestCase
 
     // ── Cancelled payments ──
 
-    public function test_a_partly_cancelled_payment_keeps_every_purchase_and_marks_the_cancelled_one(): void
+    public function test_a_cancelled_payment_stays_with_every_purchase_and_its_credit_marked(): void
     {
         $first   = $this->purchase(200);
         $second  = $this->purchase(250);
         $receipt = $this->pay(500);
         $pieces  = $receipt->payments;
-        $this->cancelPayment($pieces[0]);
-
-        $this->list()->assertOk()
-            ->assertJsonPath('data.0.amount', '500.00')
-            ->assertJsonPath('data.0.reversed_amount', '200.00')
-            ->assertJsonPath('data.0.purchases.*.payment_id', [$pieces[0]->id, $pieces[1]->id])
-            ->assertJsonPath('data.0.purchases.*.invoice_number', [$first->invoice_number, $second->invoice_number])
-            ->assertJsonPath('data.0.purchases.*.amount', ['200.00', '250.00'])
-            ->assertJsonPath('data.0.purchases.*.cancelled', [true, false])
-            ->assertJsonPath('data.0.credit.cancelled', false)
-            ->assertJsonPath('data.0.edit_blocked', 'reversed');
-        $this->patchJson("/api/supplier-receipts/{$receipt->id}", ['amount' => 400, 'method' => 'cash'])->assertStatus(422);
-    }
-
-    public function test_a_fully_cancelled_payment_stays_in_the_list(): void
-    {
-        $this->purchase(200);
-        $receipt = $this->pay(150);
-        $this->cancelPayment($receipt->payments->sole());
+        $this->cancel($receipt);
 
         $this->list()->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.amount', '150.00')
-            ->assertJsonPath('data.0.reversed_amount', '150.00')
-            ->assertJsonPath('data.0.purchases.*.cancelled', [true])
-            ->assertJsonPath('data.0.credit', null);
+            ->assertJsonPath('data.0.amount', '500.00')
+            ->assertJsonPath('data.0.reversed_amount', '500.00')
+            ->assertJsonPath('data.0.purchases.*.payment_id', [$pieces[0]->id, $pieces[1]->id])
+            ->assertJsonPath('data.0.purchases.*.invoice_number', [$first->invoice_number, $second->invoice_number])
+            ->assertJsonPath('data.0.purchases.*.amount', ['200.00', '250.00'])
+            ->assertJsonPath('data.0.purchases.*.cancelled', [true, true])
+            ->assertJsonPath('data.0.credit_amount', '0.00')
+            ->assertJsonPath('data.0.credit', ['payment_id' => $pieces[2]->id, 'amount' => '50.00', 'cancelled' => true])
+            ->assertJsonPath('data.0.edit_blocked', 'reversed');
     }
 
-    public function test_a_cancelled_credit_is_marked(): void
+    public function test_a_cancelled_payment_without_credit_shows_none(): void
     {
         $this->purchase(200);
-        $credit = $this->pay(250)->payments->last();
-        $this->cancelPayment($credit);
+        $this->cancel($this->pay(150));
 
         $this->list()->assertOk()
-            ->assertJsonPath('data.0.purchases.*.cancelled', [false])
-            ->assertJsonPath('data.0.credit_amount', '0.00')
-            ->assertJsonPath('data.0.credit', ['payment_id' => $credit->id, 'amount' => '50.00', 'cancelled' => true]);
+            ->assertJsonPath('data.0.purchases.*.cancelled', [true])
+            ->assertJsonPath('data.0.credit', null);
     }
 
     public function test_the_number_still_shows_after_the_purchase_itself_is_cancelled(): void
     {
         $purchase = $this->purchase(200);
         $receipt  = $this->pay(200);
-        $this->cancelPayment($receipt->payments->sole());
+        $this->cancel($receipt);
         $this->deleteJson("/api/purchase-orders/{$purchase->id}")->assertSuccessful();
         $this->assertSoftDeleted($purchase);
 
@@ -354,7 +339,7 @@ class SupplierReceiptListTest extends TestCase
     {
         $purchase = $this->purchase(200);
         $receipt  = $this->pay(200);
-        $this->cancelPayment($receipt->payments->sole());
+        $this->cancel($receipt);
 
         $this->assertSame([$receipt->id], $this->found($purchase->invoice_number));
     }
@@ -409,7 +394,7 @@ class SupplierReceiptListTest extends TestCase
             $this->purchase(50);
             $this->correct($this->payOnSheet(40), ['amount' => 50]);
             $this->purchase(30);
-            $this->cancelPayment($this->pay(30)->payments->sole());
+            $this->cancel($this->pay(30));
             $this->pay(30);
         };
 

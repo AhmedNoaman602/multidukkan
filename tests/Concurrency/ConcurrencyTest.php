@@ -1137,34 +1137,18 @@ class ConcurrencyTest extends TestCase
         $this->assertSupplierIs($supplier, [80.0], 1, 20);
     }
 
-    public function test_a_supplier_correction_waiting_on_a_reversal_is_refused(): void
+    public function test_a_supplier_correction_waiting_on_a_cancel_is_refused(): void
     {
         $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
         $this->purchaseOf($supplier, 10, 10);
-        $receipt   = $this->supplierReceiptOf($supplier, 100);
-        $paymentId = DB::table('supplier_payments')->where('supplier_receipt_id', $receipt)->value('id');
+        $receipt = $this->supplierReceiptOf($supplier, 100);
 
-        $child      = $this->startChild([['op' => 'supplier_payment_reverse', 'data' => ['payment_id' => $paymentId]]], holdSeconds: 3);
+        $child      = $this->startChild([['op' => 'cancel_supplier_receipt', 'data' => ['receipt_id' => $receipt]]], holdSeconds: 3);
         $correction = $this->queued(fn () => $this->correctSupplier($receipt, 80));
         $this->finish($child);
 
         $correction->assertStatus(422);
         $this->assertSupplierIs($supplier, [100.0], 0, 100);
-    }
-
-    public function test_a_reversal_waiting_on_a_supplier_correction_is_refused(): void
-    {
-        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
-        $this->purchaseOf($supplier, 10, 10);
-        $receipt   = $this->supplierReceiptOf($supplier, 100);
-        $paymentId = DB::table('supplier_payments')->where('supplier_receipt_id', $receipt)->value('id');
-
-        $child    = $this->startChild([$this->supplierCorrectionStep($receipt, 80)], holdSeconds: 3);
-        $reversal = $this->queued(fn () => $this->actingAs($this->user)->deleteJson("/api/supplier-payments/{$paymentId}"));
-        $this->finish($child);
-
-        $reversal->assertStatus(422);
-        $this->assertSupplierIs($supplier, [80.0], 1, 20);
     }
 
     /** 100 of credit; the supplier pays 60 back while the 100 is corrected to 50: 60 is already gone. */

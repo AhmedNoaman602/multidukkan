@@ -316,40 +316,6 @@ class SupplierPaymentService
         }
     }
 
-    /**
-     * Reverse (void) a supplier payment entirely — no partial-refund concept exists
-     * for supplier payments. Posts a SUPPLIER_PAYMENT_REVERSAL ledger entry for the
-     * full amount, then soft-deletes the payment: it no longer counts as paid, but its
-     * method and purchase stay on record.
-     */
-    public function reversePayment(SupplierPayment $payment, User $user): void
-    {
-        DB::transaction(function () use ($payment, $user) {
-            Supplier::where('tenant_id', $payment->tenant_id)->whereKey($payment->supplier_id)->lockForUpdate()->first();
-
-            $locked = SupplierPayment::where('id', $payment->id)->lockForUpdate()->first();
-
-            if (! $locked) {
-                throw new \InvalidArgumentException(__('messages.payment_already_reversed'));
-            }
-
-            if ($locked->method === 'credit') {
-                throw new \InvalidArgumentException(__('messages.supplier_credit_payment_not_reversible'));
-            }
-
-            if ($locked->method === 'return_offset') {
-                throw new \InvalidArgumentException(__('messages.supplier_return_offset_not_reversible'));
-            }
-
-            if ($locked->purchase_order_id === null
-                && $this->ledger->unspentSupplierCredit($locked->tenant_id, $locked->supplier_id) < (float) $locked->amount) {
-                throw new \InvalidArgumentException(__('messages.supplier_credit_already_used'));
-            }
-
-            $this->undoPayment($locked, $user);
-        });
-    }
-
     /** Its line stays on the supplier sheet, but the sheet's total no longer counts it. */
     private function undoPayment(SupplierPayment $payment, User $user): void
     {

@@ -6,7 +6,6 @@ use App\Models\Inventory;
 use App\Models\Product;
 use App\Models\Store;
 use App\Models\Supplier;
-use App\Models\SupplierPayment;
 use App\Models\SupplierReceipt;
 use App\Models\Tenant;
 use App\Models\User;
@@ -74,11 +73,9 @@ class PurchaseUnpaidAfterCorrectionTest extends TestCase
         return SupplierReceipt::where('replaces_receipt_id', $receipt->id)->sole();
     }
 
-    private function cancelPaymentOf(SupplierReceipt $receipt, int $purchaseId): void
+    private function cancel(SupplierReceipt $receipt): void
     {
-        $payment = SupplierPayment::where('supplier_receipt_id', $receipt->id)->where('purchase_order_id', $purchaseId)->sole();
-
-        $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$payment->id}")->assertSuccessful();
+        $this->actingAs($this->admin)->deleteJson("/api/supplier-receipts/{$receipt->id}")->assertOk();
     }
 
     /** @param array<int, array{0: float, 1: bool}> $expected purchase id => what it still owes, marked or not */
@@ -201,7 +198,7 @@ class PurchaseUnpaidAfterCorrectionTest extends TestCase
     {
         $purchase = $this->purchase(250);
 
-        $this->cancelPaymentOf($this->pay(250), $purchase);
+        $this->cancel($this->pay(250));
 
         $this->assertPurchases([$purchase => [250, false]]);
     }
@@ -210,7 +207,7 @@ class PurchaseUnpaidAfterCorrectionTest extends TestCase
     {
         $purchase = $this->purchase(250);
 
-        $this->cancelPaymentOf($this->correct($this->pay(250), 250, 'instapay'), $purchase);
+        $this->cancel($this->correct($this->pay(250), 250, 'instapay'));
 
         $this->assertPurchases([$purchase => [250, false]]);
     }
@@ -221,17 +218,19 @@ class PurchaseUnpaidAfterCorrectionTest extends TestCase
         $receipt  = $this->correct($this->pay(250), 100);
         $this->assertPurchases([$purchase => [150, true]]);
 
-        $this->cancelPaymentOf($receipt, $purchase);
+        $this->cancel($receipt);
 
         $this->assertPurchases([$purchase => [250, false]]);
     }
 
-    public function test_cancelling_one_purchase_leaves_the_mark_on_the_other(): void
+    public function test_cancelling_one_payment_leaves_the_mark_of_another(): void
     {
-        [$first, $second] = [$this->purchase(200), $this->purchase(250)];
-        $receipt = $this->correct($this->pay(450), 300);
+        $first = $this->purchase(200);
+        $paid  = $this->pay(200);
+        $second = $this->purchase(250);
+        $this->correct($this->pay(250), 100);
 
-        $this->cancelPaymentOf($receipt, $first);
+        $this->cancel($paid);
 
         $this->assertPurchases([$first => [200, false], $second => [150, true]]);
     }

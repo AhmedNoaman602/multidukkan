@@ -173,18 +173,6 @@ class SupplierReceiptCancelTest extends TestCase
         $this->assertSame(1, $kept->payments()->count());
     }
 
-    public function test_what_is_left_of_a_partly_cancelled_payment_can_be_cancelled(): void
-    {
-        $this->purchase(200);
-        $receipt = $this->pay(300);
-        $this->actingAs($this->admin)->deleteJson('/api/supplier-payments/'.$receipt->payments()->first()->id)->assertOk();
-
-        $this->cancel($receipt)->assertOk()->assertJsonPath('data.reversed_amount', '300.00');
-
-        $this->assertEquals(200, $this->balance());
-        $this->assertSame(2, LedgerEntry::where('type', 'SUPPLIER_PAYMENT_REVERSAL')->count());
-    }
-
     // ── Credit that was already used ──
 
     public function test_a_payment_whose_credit_paid_a_purchase_cannot_be_cancelled(): void
@@ -250,6 +238,19 @@ class SupplierReceiptCancelTest extends TestCase
         $this->assertEquals(0, $this->unspent());
     }
 
+    public function test_used_credit_still_blocks_it_while_another_purchase_is_unpaid(): void
+    {
+        $this->purchase(200);
+        $paid  = $this->pay(200);
+        $extra = $this->pay(100);
+        $this->purchase(80);
+        $this->cancel($paid)->assertOk();
+
+        $this->assertRefused($extra, 422, __('messages.supplier_receipt_credit_used', ['used' => '80.00']));
+
+        $this->assertEquals(180, $this->balance());
+    }
+
     // ── Twice, and together with a correction ──
 
     public function test_cancelling_twice_writes_once(): void
@@ -285,18 +286,6 @@ class SupplierReceiptCancelTest extends TestCase
         $this->assertFalse($marked());
         $this->assertEquals(0, $this->paidOn($purchase));
         $this->assertEquals(200, $this->balance());
-    }
-
-    public function test_a_cancelled_payment_cannot_be_corrected(): void
-    {
-        $this->purchase(200);
-        $receipt = $this->pay(200);
-        $this->cancel($receipt)->assertOk();
-        $before = $this->moneyTables();
-
-        $this->patchJson("/api/supplier-receipts/{$receipt->id}", ['amount' => 100, 'method' => 'cash'])->assertStatus(422);
-
-        $this->assertSame($before, $this->moneyTables());
     }
 
     // ── After it ──

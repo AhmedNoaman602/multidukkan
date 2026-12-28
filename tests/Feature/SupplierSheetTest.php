@@ -277,7 +277,7 @@ class SupplierSheetTest extends TestCase
     public function test_a_supplier_on_a_sheet_cannot_be_deleted(): void
     {
         $this->save([$this->line($this->delta, 100)])->assertCreated();
-        app(SupplierPaymentService::class)->reversePayment(SupplierReceipt::sole()->payments()->sole(), $this->admin);
+        app(SupplierPaymentService::class)->cancelReceipt(SupplierReceipt::sole(), $this->admin);
 
         $this->actingAs($this->admin)->deleteJson("/api/suppliers/{$this->delta->id}")->assertStatus(422);
 

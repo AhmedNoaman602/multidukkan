@@ -100,7 +100,9 @@ class SupplierStatementTest extends TestCase
 
     private function void(int $paymentId): void
     {
-        $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$paymentId}")->assertOk();
+        $receiptId = SupplierPayment::findOrFail($paymentId)->supplier_receipt_id;
+
+        $this->actingAs($this->admin)->deleteJson("/api/supplier-receipts/{$receiptId}")->assertOk();
     }
 
     private function cancel(PurchaseOrder $po): void

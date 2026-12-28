@@ -68,7 +68,9 @@ class SupplierPaymentVoidKeptTest extends TestCase
 
     private function void(int $paymentId): \Illuminate\Testing\TestResponse
     {
-        return $this->actingAs($this->user)->deleteJson("/api/supplier-payments/{$paymentId}");
+        $receiptId = SupplierPayment::findOrFail($paymentId)->supplier_receipt_id;
+
+        return $this->actingAs($this->user)->deleteJson("/api/supplier-receipts/{$receiptId}");
     }
 
     private function balance(): float
@@ -149,18 +151,5 @@ class SupplierPaymentVoidKeptTest extends TestCase
 
         $this->assertSoftDeleted('purchase_orders', ['id' => $poId]);
         $this->assertEquals(0, $this->balance());
-    }
-
-    public function test_a_payment_cannot_be_voided_twice(): void
-    {
-        $poId = $this->purchase(200);
-        $this->pay(200, $poId);
-        $paymentId = $this->paymentOn($poId)->id;
-
-        $this->void($paymentId)->assertOk();
-        $this->void($paymentId)->assertNotFound();
-
-        $this->assertSame(1, $this->reversals());
-        $this->assertEquals(200, $this->balance());
     }
 }

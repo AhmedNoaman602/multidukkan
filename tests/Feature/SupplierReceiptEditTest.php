@@ -19,7 +19,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -88,9 +87,9 @@ class SupplierReceiptEditTest extends TestCase
             ->patchJson("/api/supplier-receipts/{$receipt->id}", $data + ['method' => $receipt->method]);
     }
 
-    private function reverse(int $paymentId): TestResponse
+    private function cancel(SupplierReceipt $receipt): TestResponse
     {
-        return $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$paymentId}");
+        return $this->actingAs($this->admin)->deleteJson("/api/supplier-receipts/{$receipt->id}");
     }
 
     private function returnGoods(int $purchaseId): void
@@ -339,7 +338,7 @@ class SupplierReceiptEditTest extends TestCase
         $purchase = $this->purchase(200);
         $paid     = $this->pay(200);
         $extra    = $this->pay(100);
-        $this->reverse($paid->payments()->sole()->id)->assertOk();
+        $this->cancel($paid)->assertOk();
         $this->assertEquals(100, $this->balance());
 
         $this->edit($extra, ['amount' => 60])->assertOk();
@@ -364,38 +363,18 @@ class SupplierReceiptEditTest extends TestCase
         $this->assertEquals(0, $this->unspent());
     }
 
-    // ── Mixed with a reversal, a refund or a return ──
+    // ── Mixed with a cancel, a refund or a return ──
 
-    #[TestWith([0])]
-    #[TestWith([1])]
-    #[TestWith([2])]
-    public function test_one_reversed_piece_blocks_the_correction(int $piece): void
+    public function test_a_cancelled_payment_cannot_be_corrected(): void
     {
         $this->purchase(200);
         $this->purchase(250);
         $old = $this->pay(500);
-        $this->reverse($old->payments()->get()[$piece]->id)->assertOk();
+        $this->cancel($old)->assertOk();
 
         foreach ([['amount' => 300], ['amount' => 500], ['amount' => 500, 'method' => 'check']] as $data) {
             $this->assertRefused($old, $data, 422, __('messages.supplier_receipt_reversed'));
         }
-    }
-
-    public function test_a_piece_of_a_replaced_payment_cannot_be_reversed_but_a_new_one_can(): void
-    {
-        $purchase = $this->purchase(200);
-        $old      = $this->pay(200);
-        $oldPiece = $old->payments()->sole()->id;
-        $this->edit($old, ['amount' => 150])->assertOk();
-        $before = $this->moneyTables();
-
-        $this->reverse($oldPiece)->assertNotFound();
-        $this->assertSame($before, $this->moneyTables());
-
-        $new = $this->newReceipt($old);
-        $this->assertReceiptIs($new, 150, [[$purchase, 150.0]]);
-        $this->reverse($new->payments()->sole()->id)->assertOk();
-        $this->assertEquals(200, $this->balance());
     }
 
     public function test_credit_the_supplier_paid_back_counts_as_spent_until_that_is_reversed(): void

@@ -158,20 +158,6 @@ class SupplierReceiptTest extends TestCase
         ]);
     }
 
-    public function test_reversing_one_piece_keeps_the_receipt_as_it_was_paid(): void
-    {
-        $this->purchase(200);
-        $this->purchase(250);
-        $this->pay(450)->assertCreated();
-        $receipt = SupplierReceipt::sole();
-
-        $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$receipt->payments()->value('id')}")->assertOk();
-
-        $this->assertSame('450.00', $receipt->fresh()->amount);
-        $this->assertSame(2, SupplierPayment::withTrashed()->where('supplier_receipt_id', $receipt->id)->count());
-        $this->assertEquals(200, $this->balance());
-    }
-
     public function test_a_refused_payment_leaves_no_receipt_and_no_key(): void
     {
         $paid = $this->purchase(200);
