@@ -797,6 +797,33 @@ public function restoreCredit(array $data): LedgerEntry
             ->all();
     }
 
+    /**
+     * What each purchase lost when payments were corrected: the original pieces minus the ones that
+     * replaced them. A cancelled piece is soft-deleted too, so only the receipt tells the two apart.
+     *
+     * @return array<int, float> purchase order id => amount
+     */
+    public function purchasesLostToCorrections(int $tenantId, int $supplierId): array
+    {
+        return SupplierPayment::withTrashed()
+            ->join('supplier_receipts', 'supplier_receipts.id', '=', 'supplier_payments.supplier_receipt_id')
+            ->where('supplier_payments.tenant_id', $tenantId)
+            ->where('supplier_payments.supplier_id', $supplierId)
+            ->whereNotNull('supplier_payments.purchase_order_id')
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $original) => $original
+                    ->whereNotNull('supplier_receipts.deleted_at')
+                    ->whereNull('supplier_receipts.replaces_receipt_id'))
+                ->orWhere(fn (Builder $current) => $current
+                    ->whereNull('supplier_receipts.deleted_at')
+                    ->whereNotNull('supplier_receipts.replaces_receipt_id')))
+            ->groupBy('supplier_payments.purchase_order_id')
+            ->selectRaw('supplier_payments.purchase_order_id, SUM(CASE WHEN supplier_receipts.deleted_at IS NULL THEN -supplier_payments.amount ELSE supplier_payments.amount END) as lost')
+            ->pluck('lost', 'purchase_order_id')
+            ->map(fn ($lost) => round((float) $lost, 2))
+            ->all();
+    }
+
     public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array
     {
         $remaining   = round($amount, 2);

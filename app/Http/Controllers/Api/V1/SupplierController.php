@@ -8,6 +8,7 @@ use App\Http\Requests\StoreSupplierRequest;
 use App\Http\Requests\UpdateSupplierRequest;
 use App\Models\Supplier;
 use App\Models\Product;
+use App\Models\PurchaseOrder;
 use App\Models\SupplierPayment;
 use App\Http\Resources\SupplierResource;
 use App\Http\Resources\SupplierLookupResource;
@@ -197,15 +198,25 @@ class SupplierController extends Controller
             'purchase_order_id' => $p->purchase_order_id,
         ]);
 
+    $lost = $ledger->purchasesLostToCorrections($tenantId, $supplier->id);
+
+    $purchaseOrders = $supplier->purchaseOrders()
+        ->with(['supplier', 'items.product', 'items.warehouse', 'supplierPayments'])
+        ->orderByDesc('created_at')
+        ->get()
+        ->each(function (PurchaseOrder $order) use ($lost) {
+            $total = (float) $order->total;
+            $paid  = round((float) $order->supplierPayments->sum('amount'), 2);
+
+            $order->setAttribute('unpaid_after_correction', $paid < $total && round($paid + ($lost[$order->id] ?? 0), 2) >= $total);
+        });
+
     return response()->json([
         'supplier_id'     => $supplier->id,
         'supplier_name'   => $supplier->name,
         'balance'         => $ledger->getSupplierBalance($tenantId, $supplier->id),
         'available_credit' => $ledger->supplierAvailableCredit($tenantId, $supplier->id),
-        'purchase_orders' => PurchaseOrderResource::collection($supplier->purchaseOrders()
-        ->with(['supplier', 'items.product', 'items.warehouse', 'supplierPayments'])
-        ->orderByDesc('created_at')
-        ->get()),
+        'purchase_orders' => PurchaseOrderResource::collection($purchaseOrders),
         'total_products' => $productsResource->count(),
         'total_stock' => $totalStock,
         'products' => $productsResource,
