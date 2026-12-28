@@ -53,6 +53,7 @@ $run = fn (array $step) => match ($step['op']) {
     'supplier_payment' => app(SupplierPaymentService::class)->processSupplierPayment($step['data'], $user),
     'supplier_sheet' => app(SupplierSheetService::class)->create($step['data'], $user),
     'edit_supplier_receipt' => app(SupplierPaymentService::class)->editReceipt(SupplierReceipt::findOrFail($step['data']['receipt_id']), $step['data'], $user),
+    'cancel_supplier_receipt' => app(SupplierPaymentService::class)->cancelReceipt(SupplierReceipt::findOrFail($step['data']['receipt_id']), $user),
     'supplier_payment_reverse' => app(SupplierPaymentService::class)->reversePayment(SupplierPayment::findOrFail($step['data']['payment_id']), $user),
     'return'         => app(CustomerReturnService::class)->create(Order::findOrFail($step['data']['order_id']), $step['data'], $user),
     'supplier_return' => app(SupplierReturnService::class)->create(PurchaseOrder::findOrFail($step['data']['purchase_order_id']), $step['data'], $user),

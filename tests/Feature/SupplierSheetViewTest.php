@@ -113,6 +113,11 @@ class SupplierSheetViewTest extends TestCase
             ->patchJson("/api/supplier-receipts/{$receiptId}", ['amount' => $amount, 'method' => $method]);
     }
 
+    private function cancel(int $receiptId): TestResponse
+    {
+        return $this->actingAs($this->admin)->deleteJson("/api/supplier-receipts/{$receiptId}");
+    }
+
     private function balance(Supplier $supplier): float
     {
         return app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id);
@@ -336,9 +341,59 @@ class SupplierSheetViewTest extends TestCase
         $this->assertEquals(-250, $this->balance($this->delta));
     }
 
-    // ── Reversed payments ──
+    // ── Cancelled payments ──
 
-    public function test_a_reversed_payment_keeps_what_was_written_and_says_how_much_came_back(): void
+    public function test_a_cancelled_payment_stays_on_the_sheet_but_leaves_its_total(): void
+    {
+        $this->purchase($this->delta, 200);
+        $id = $this->saveSheet([$this->line($this->delta, 500), $this->line($this->nile, 80)]);
+
+        $this->cancel($this->receiptOn($id, 1))->assertOk();
+        $this->cancel($this->receiptOn($id, 1))->assertOk();
+
+        $this->show($id)
+            ->assertOk()
+            ->assertJsonPath('data.total', '80.00')
+            ->assertJsonPath('data.lines.*.receipt.amount', ['500.00', '80.00'])
+            ->assertJsonPath('data.lines.*.receipt.reversed_amount', ['500.00', '0.00'])
+            ->assertJsonPath('data.lines.*.receipt.edit_blocked', ['reversed', null]);
+        $this->list()->assertJsonPath('data.0.total', '80.00')->assertJsonPath('data.0.lines_count', 2);
+
+        $this->cancel($this->receiptOn($id, 2))->assertOk();
+        $this->show($id)->assertJsonPath('data.total', '0.00')->assertJsonCount(2, 'data.lines');
+    }
+
+    public function test_a_corrected_payment_leaves_the_total_with_its_new_amount(): void
+    {
+        $id = $this->saveSheet([$this->line($this->delta, 500), $this->line($this->nile, 80)]);
+        $this->correct($this->receiptOn($id, 1), 300)->assertOk();
+
+        $this->cancel($this->receiptOn($id, 1))->assertOk();
+
+        $this->show($id)->assertJsonPath('data.total', '80.00');
+    }
+
+    public function test_a_refused_cancel_leaves_the_total(): void
+    {
+        $id = $this->saveSheet([$this->line($this->delta, 500), $this->line($this->nile, 80)]);
+        $this->purchase($this->delta, 100);
+
+        $this->cancel($this->receiptOn($id, 1))->assertStatus(422);
+
+        $this->show($id)->assertJsonPath('data.total', '580.00');
+    }
+
+    public function test_cancelling_a_single_payment_touches_no_sheet(): void
+    {
+        $id = $this->saveSheet([$this->line($this->delta, 300)]);
+        $this->postJson('/api/supplier-payments', $this->line($this->delta, 100))->assertCreated();
+
+        $this->cancel(SupplierReceipt::latest('id')->first()->id)->assertOk();
+
+        $this->show($id)->assertJsonPath('data.total', '300.00');
+    }
+
+    public function test_a_partly_cancelled_payment_lowers_the_total_by_that_part_then_by_the_rest(): void
     {
         $this->purchase($this->delta, 200);
         $id = $this->saveSheet([$this->line($this->delta, 500), $this->line($this->nile, 80)]);
@@ -348,7 +403,7 @@ class SupplierSheetViewTest extends TestCase
 
         $this->show($id)
             ->assertOk()
-            ->assertJsonPath('data.total', '580.00')
+            ->assertJsonPath('data.total', '380.00')
             ->assertJsonPath('data.lines.*.receipt.amount', ['500.00', '80.00'])
             ->assertJsonPath('data.lines.*.receipt.reversed_amount', ['200.00', '0.00'])
             ->assertJsonPath('data.lines.*.receipt.edit_blocked', ['reversed', null])
@@ -356,7 +411,10 @@ class SupplierSheetViewTest extends TestCase
             ->assertJsonCount(0, 'data.lines.0.receipt.purchases');
 
         $this->correct($this->receiptOn($id, 1), 400)->assertStatus(422);
-        $this->show($id)->assertJsonPath('data.total', '580.00');
+        $this->show($id)->assertJsonPath('data.total', '380.00');
         $this->assertDatabaseHas('supplier_payments', ['id' => $credit, 'deleted_at' => null]);
+
+        $this->cancel($this->receiptOn($id, 1))->assertOk();
+        $this->show($id)->assertJsonPath('data.total', '80.00');
     }
 }

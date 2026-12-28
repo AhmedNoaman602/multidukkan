@@ -10,6 +10,7 @@ use App\Models\Supplier;
 use App\Models\SupplierReceipt;
 use App\Services\SupplierPaymentService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class SupplierReceiptController extends Controller
 {
@@ -51,6 +52,18 @@ class SupplierReceiptController extends Controller
 
         return (new SupplierReceiptResource($receipt->load($this->details())))
             ->additional(['message' => __('messages.payment_adjusted')])
+            ->response()
+            ->setStatusCode(200);
+    }
+
+    public function destroy(Request $request, SupplierReceipt $supplierReceipt): JsonResponse
+    {
+        $this->authorize('delete', $supplierReceipt);
+
+        $receipt = $this->supplierPayments->cancelReceipt($supplierReceipt, $request->user());
+
+        return (new SupplierReceiptResource($receipt->load($this->details())))
+            ->additional(['message' => __('messages.supplier_payment_cancelled')])
             ->response()
             ->setStatusCode(200);
     }

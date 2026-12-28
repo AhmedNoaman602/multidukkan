@@ -7,6 +7,7 @@ use App\Models\SupplierPayment;
 use App\Models\SupplierReceipt;
 use App\Models\SupplierRefund;
 use App\Models\SupplierSheet;
+use App\Models\SupplierSheetLine;
 use App\Models\User;
 use App\Models\PurchaseOrder;
 use App\Support\LocalDateRange;
@@ -98,8 +99,8 @@ class SupplierPaymentService
             $orderIds  = $pieces->pluck('purchase_order_id')->push($chosenId)->filter();
             $purchases = PurchaseOrder::whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
-            $oldCredit  = round((float) $pieces->whereNull('purchase_order_id')->sum('amount'), 2);
-            $usedCredit = max(0, round($oldCredit - $this->ledger->unspentSupplierCredit($old->tenant_id, $supplier->id), 2));
+            $oldCredit  = $this->creditIn($pieces);
+            $usedCredit = $this->usedCredit($old, $pieces);
             if ($amount < $usedCredit) {
                 throw ValidationException::withMessages([
                     'amount' => __('messages.receipt_credit_used', ['used' => number_format($usedCredit, 2, '.', '')]),
@@ -154,6 +155,47 @@ class SupplierPaymentService
 
             return $new;
         }, attempts: 3);
+    }
+
+    /** Undoes a payment that never happened: all of it at once, and only while none of its credit was used. */
+    public function cancelReceipt(SupplierReceipt $receipt, User $user): SupplierReceipt
+    {
+        return DB::transaction(function () use ($receipt, $user) {
+            Supplier::where('tenant_id', $receipt->tenant_id)->whereKey($receipt->supplier_id)->lockForUpdate()->firstOrFail();
+            $locked = SupplierReceipt::withTrashed()->lockForUpdate()->findOrFail($receipt->id);
+
+            if ($locked->trashed()) {
+                throw new ConflictHttpException(__('messages.receipt_changed'));
+            }
+
+            $pieces     = $locked->payments()->with('purchaseOrder')->lockForUpdate()->get();
+            $usedCredit = $this->usedCredit($locked, $pieces);
+            if ($usedCredit > 0) {
+                throw ValidationException::withMessages([
+                    'payment' => __('messages.supplier_receipt_credit_used', ['used' => number_format($usedCredit, 2, '.', '')]),
+                ]);
+            }
+
+            foreach ($pieces as $piece) {
+                $this->undoPayment($piece, $user);
+            }
+
+            return $locked;
+        }, attempts: 3);
+    }
+
+    /** The part of a receipt that was kept as credit. */
+    private function creditIn(Collection $pieces): float
+    {
+        return round((float) $pieces->whereNull('purchase_order_id')->sum('amount'), 2);
+    }
+
+    /** How much of a receipt's credit is already gone, so it can't be taken back. */
+    private function usedCredit(SupplierReceipt $receipt, Collection $pieces): float
+    {
+        $unspent = $this->ledger->unspentSupplierCredit($receipt->tenant_id, $receipt->supplier_id);
+
+        return max(0, round($this->creditIn($pieces) - $unspent, 2));
     }
 
     /** One payment per purchase, and one with no purchase for the credit. */
@@ -304,17 +346,28 @@ class SupplierPaymentService
                 throw new \InvalidArgumentException(__('messages.supplier_credit_already_used'));
             }
 
-            $this->ledger->reverseSupplierPayment([
-                'tenant_id'      => $locked->tenant_id,
-                'supplier_id'    => $locked->supplier_id,
-                'payment_id'     => $locked->id,
-                'amount'         => $locked->amount,
-                'invoice_number' => $locked->purchaseOrder?->invoice_number,
-                'user_id'        => $user->id,
-            ]);
-
-            $locked->delete();
+            $this->undoPayment($locked, $user);
         });
+    }
+
+    /** Its line stays on the supplier sheet, but the sheet's total no longer counts it. */
+    private function undoPayment(SupplierPayment $payment, User $user): void
+    {
+        $this->ledger->reverseSupplierPayment([
+            'tenant_id'      => $payment->tenant_id,
+            'supplier_id'    => $payment->supplier_id,
+            'payment_id'     => $payment->id,
+            'amount'         => $payment->amount,
+            'invoice_number' => $payment->purchaseOrder?->invoice_number,
+            'user_id'        => $user->id,
+        ]);
+
+        $sheetId = SupplierSheetLine::where('supplier_receipt_id', $payment->supplier_receipt_id)->value('supplier_sheet_id');
+        if ($sheetId !== null) {
+            SupplierSheet::whereKey($sheetId)->decrement('total', $payment->amount);
+        }
+
+        $payment->delete();
     }
 
     /**

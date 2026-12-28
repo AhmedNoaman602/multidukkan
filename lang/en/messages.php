@@ -52,6 +52,8 @@ return [
     'receipt_credit_used' => ':used of this payment was already used as credit, so the payment can\'t be less than that.',
     'receipt_changed' => 'This payment was edited. Reload the page and try again.',
     'supplier_receipt_reversed' => 'This payment, or part of it, was reversed, so it can\'t be edited.',
+    'supplier_receipt_credit_used' => ':used of this payment was already used as credit, so it can\'t be cancelled.',
+    'supplier_payment_cancelled' => 'Payment cancelled successfully',
     'walk_in_overpayment' => 'A walk-in customer can\'t keep credit, so the payment can\'t be more than the :remaining still owed.',
     'order_cancelled' => 'Order cancelled and ledger reversed successfully',
     'order_item_mismatch' => 'Item does not belong to this order',
