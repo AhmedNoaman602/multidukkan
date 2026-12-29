@@ -226,6 +226,9 @@ class SupplierSheetViewTest extends TestCase
             $suppliers->each(fn (Supplier $supplier) => $this->purchase($supplier, 40));
             $id = $this->saveSheet($suppliers->map(fn (Supplier $supplier) => $this->line($supplier, 50))->all());
             $this->correct($this->receiptOn($id, 1), 45)->assertOk();
+            foreach (range(2, $lines) as $position) {
+                $this->cancel($this->receiptOn($id, $position))->assertOk();
+            }
 
             return $id;
         };
@@ -356,10 +359,33 @@ class SupplierSheetViewTest extends TestCase
             ->assertJsonPath('data.lines.*.receipt.amount', ['500.00', '80.00'])
             ->assertJsonPath('data.lines.*.receipt.reversed_amount', ['500.00', '0.00'])
             ->assertJsonPath('data.lines.*.receipt.edit_blocked', ['reversed', null]);
-        $this->list()->assertJsonPath('data.0.total', '80.00')->assertJsonPath('data.0.lines_count', 2);
+        $this->list()->assertJsonPath('data.0.total', '80.00')->assertJsonPath('data.0.lines_count', 1);
 
         $this->cancel($this->receiptOn($id, 2))->assertOk();
         $this->show($id)->assertJsonPath('data.total', '0.00')->assertJsonCount(2, 'data.lines');
+        $this->list()->assertJsonPath('data.0.total', '0.00')->assertJsonPath('data.0.lines_count', 0);
+    }
+
+    public function test_a_cancelled_payment_still_says_where_its_money_had_gone(): void
+    {
+        $first  = $this->purchase($this->delta, 200);
+        $second = $this->purchase($this->delta, 150);
+        $id     = $this->saveSheet([$this->line($this->delta, 500), $this->line($this->nile, 80)]);
+        $number = DB::table('purchase_orders')->where('id', $first)->value('invoice_number');
+
+        $this->cancel($this->receiptOn($id, 1))->assertOk();
+        $this->deleteJson("/api/purchase-orders/{$first}")->assertSuccessful();
+
+        $this->show($id)
+            ->assertOk()
+            ->assertJsonPath('data.lines.0.receipt.purchases.*.purchase_order_id', [$first, $second])
+            ->assertJsonPath('data.lines.0.receipt.purchases.0.invoice_number', $number)
+            ->assertJsonPath('data.lines.0.receipt.purchases.*.amount', ['200.00', '150.00'])
+            ->assertJsonPath('data.lines.0.receipt.purchases.*.cancelled', [true, true])
+            ->assertJsonPath('data.lines.0.receipt.credit.amount', '150.00')
+            ->assertJsonPath('data.lines.0.receipt.credit.cancelled', true)
+            ->assertJsonPath('data.lines.1.receipt.credit.amount', '80.00')
+            ->assertJsonPath('data.lines.1.receipt.credit.cancelled', false);
     }
 
     public function test_a_corrected_payment_leaves_the_total_with_its_new_amount(): void

@@ -13,14 +13,6 @@ use Illuminate\Http\JsonResponse;
 
 class SupplierSheetController extends Controller
 {
-    private const DETAILS = [
-        'user:id,name',
-        'lines.receipt.supplier:id,name',
-        'lines.receipt.payments.purchaseOrder:id,invoice_number',
-        'lines.receipt.replaces',
-        'lines.receipt.user:id,name',
-    ];
-
     public function __construct(protected SupplierSheetService $sheets) {}
 
     public function index(ListCashSheetsRequest $request): JsonResponse
@@ -30,7 +22,7 @@ class SupplierSheetController extends Controller
         $sheets = SupplierSheet::query()
             ->tap(fn ($q) => LocalDateRange::applyCalendarDate($q, $request, 'sheet_date', LocalDateRange::businessTimezone()))
             ->with('user:id,name')
-            ->withCount('lines')
+            ->withCount(['lines' => fn ($line) => $line->whereHas('receipt.payments')])
             ->orderByDesc('sheet_date')
             ->orderByDesc('id')
             ->paginate(10);
@@ -49,13 +41,26 @@ class SupplierSheetController extends Controller
     {
         $this->authorize('view', $supplierSheet);
 
-        return new SupplierSheetResource($supplierSheet->load(self::DETAILS));
+        return new SupplierSheetResource($supplierSheet->load($this->details()));
     }
 
     public function store(SupplierSheetRequest $request): JsonResponse
     {
         $sheet = $this->sheets->create($request->validated(), $request->user());
 
-        return (new SupplierSheetResource($sheet->load(self::DETAILS)))->response()->setStatusCode(201);
+        return (new SupplierSheetResource($sheet->load($this->details())))->response()->setStatusCode(201);
+    }
+
+    /** A cancelled payment keeps its line, and its purchase's number must still show. */
+    private function details(): array
+    {
+        return [
+            'user:id,name',
+            'lines.receipt.supplier:id,name',
+            'lines.receipt.payments.purchaseOrder:id,invoice_number',
+            'lines.receipt.cancelledPayments.purchaseOrder' => fn ($purchase) => $purchase->withTrashed()->select('id', 'invoice_number'),
+            'lines.receipt.replaces',
+            'lines.receipt.user:id,name',
+        ];
     }
 }
