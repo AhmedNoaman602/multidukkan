@@ -165,10 +165,9 @@ sourcing.
    corruption?
 4. Why does `adjustStock` convert secondary units but `deductStock` does not?
 
-**Exercise**: read `OrderService::adjustItem` (line 344) side by side with `cancelOrder` (line 505).
-Both change stock for an existing order item. Find the difference. Then read
-[CODEBASE_NOTES.md](CODEBASE_NOTES.md) #1 — but **find it yourself first**. This is the single best
-five minutes in this whole path.
+**Exercise**: read `StockFulfillmentService::fulfill` side by side with `OrderService::cancelOrder`. One
+takes a sale's stock, the other gives it back. Write down which rows each one locks, and in which
+order. Then answer: what could happen if the two used a different order?
 
 ---
 

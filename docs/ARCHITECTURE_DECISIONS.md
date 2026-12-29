@@ -54,19 +54,18 @@ document, remember that a controller computing `total − payments` is the found
 
 ### A4. `orders.total` is stored ([ADR-004](01-architecture/decisions/ADR-004-stored-order-total.md))
 
-**Chosen**: a stored `orders.total` column, written at creation and thereafter only by
-`LedgerService::adjustOrderCharge`. **Supersedes** the original "never store the total" rule.
+**Chosen**: a stored `orders.total` column, written once at creation and never changed, because
+invoices are final. **Supersedes** the original "never store the total" rule.
 **Why**: every order list, report, unpaid query and dashboard needed the total, forcing repeated
 `SUM(unit_price × quantity)` subqueries — directly against the owner's stated #1 requirement, speed.
 And `manual_total` (the merchant overriding the number at the till) simply cannot be derived.
 **Alternative rejected**: keeping it derived — clean, and measurably slower on every screen.
 **Trade-off**: easier — fast reads, and merchant overrides become expressible. Harder — a
-denormalisation that must be kept in sync, protected by a single write funnel.
+second copy of a number the ledger also has.
 
 ⚠️ Note the invariant this creates: `orders.total` **must** equal the amount on that order's
-`ORDER_CHARGE` ledger entry. Nothing in the code verifies it; `adjustOrderCharge` writing both in one
-call is the only thing keeping them together, and it is **not** wrapped in a transaction (see
-[CODEBASE_NOTES.md](CODEBASE_NOTES.md) #2).
+`ORDER_CHARGE` ledger entry. Both are written in the same transaction when the invoice is created, and
+neither is changed afterwards. Nothing in the code compares them later.
 
 ### A5. Snapshot pricing ([ADR-005](01-architecture/decisions/ADR-005-snapshot-pricing.md))
 

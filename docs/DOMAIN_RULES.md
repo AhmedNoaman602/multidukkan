@@ -221,7 +221,6 @@ That row in the divergence table should be updated.
 2. One `inventory` row per `(warehouse_id, product_id)` — UNIQUE constraint.
 3. **Stock is stored in base units, always.** Every caller converts by `conversion_factor` before
    calling `InventoryService`.
-   `OrderService::adjustItem` converts its delta too (fixed — [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #1).
 4. Every quantity change has a matching transaction row.
    ⚠️ **Broken in `ProductService::createProduct`** — opening stock writes `inventory` directly.
    See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #6.
@@ -237,8 +236,8 @@ drift.**
 
 | Value | Stored? | Where it lives / is computed | Why |
 |---|---|---|---|
-| `orders.total` | **Stored** | Written at creation; after that only `LedgerService::adjustOrderCharge` | ADR-004. Every list, report and unpaid query needs it; recomputing `SUM(unit_price × quantity)` everywhere fought the #1 requirement (speed). Also `manual_total` can't be derived at all. |
-| `orders.manual_total` | **Stored**, nullable | `OrderService::createOrder` / `updateOrder`; cleared by any discount or item edit | Records that the owner overrode the charge. Mutually exclusive with `discount` (which is `0` while it's set). |
+| `orders.total` | **Stored** | Written once at creation, never changed | ADR-004. Every list, report and unpaid query needs it; recomputing `SUM(unit_price × quantity)` everywhere fought the #1 requirement (speed). Also `manual_total` can't be derived at all. |
+| `orders.manual_total` | **Stored**, nullable | `OrderService::createOrder` only | Records that the owner overrode the charge. Mutually exclusive with `discount` (which is `0` while it's set). |
 | Order **status** | **Derived** | `OrderResource::resolveStatus()` from `settledAmount() >= total` | A stored status is a cache of two other numbers and will disagree with them the first time a payment is refunded. |
 | Customer **balance** | **Derived** | `LedgerService::getBalance()` | ADR-003. |
 | Customer **credit** | **Derived** | `LedgerService::getCreditBalance()` | Same. |
@@ -251,17 +250,16 @@ drift.**
 
 ### What prevents duplicated sources of truth
 
-- **The write funnel**: `orders.total` has exactly two writers, and one of them (`adjustOrderCharge`)
-  updates the ledger in the same call.
+- **Written once**: `orders.total` and its `ORDER_CHARGE` entry are written together when the invoice is
+  created. Nothing changes either of them later, so they can't drift apart.
 - **The ledger rule**: any balance question goes through `LedgerService`. A controller computing
   `total − payments` is the founding sin of this codebase and is called out by name in ADR-003.
 - **Snapshots don't re-join**: an invoice renders `order_items.product_name`, never
   `$item->product->name`. Editing a product must not change last March's invoice.
 
-⚠️ **`manual_total` and `discount` are mutually exclusive.** Setting `manual_total` (on create or
-`PATCH /orders/{o}`) zeroes the discount and charges exactly that amount. A later discount, added
-item, or adjusted item clears `manual_total` to `null` and recomputes `SUM(unit_price × quantity) −
-discount`. Tested in `ManualTotalTest` and `test_manual_total_does_not_survive_a_later_item_edit`.
+⚠️ **`manual_total` and `discount` are mutually exclusive.** Setting `manual_total` when creating
+the invoice zeroes the discount and charges exactly that amount. Neither can change after saving: the
+invoice is final. Tested in `ManualTotalTest`.
 
 ---
 

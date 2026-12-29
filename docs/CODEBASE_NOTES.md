@@ -1,7 +1,8 @@
 # MultiDukkan — Codebase Notes
 
 Confusing areas, duplicated logic, suspicious implementations and inconsistent patterns, found by
-reading the code on 2026-08-30. **Nothing here has been changed.** This document exists so you
+reading the code on 2026-08-30. Items marked ✅ have been fixed or removed since; the others have not been
+checked again. This document exists so you
 recognise these when you hit them, and so nobody "fixes" something that is deliberate.
 
 **Severity**: 🔴 High (can corrupt data or money) · 🟠 Medium (wrong output, perf, or a real trap) ·
@@ -15,11 +16,11 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 
 | # | Finding | Severity | File |
 |---|---|---|---|
-| 1 | ✅ Fixed — `adjustItem` ignored `unit_type` when moving stock | 🔴 | `OrderService.php:344` |
-| 2 | `adjustOrderCharge` writes two rows outside a transaction | 🔴 | `LedgerService.php:529` |
-| 3 | PO invoice numbering ignores soft-deleted POs | 🟠 | `PurchaseOrderService.php:31` |
-| 4 | No lock between `checkStock` and `deductStock` | 🟠 | `InventoryService.php:18` |
-| 5 | `adjustItem` has no null-warehouse branch | 🟠 | `OrderService.php:355` |
+| 1 | ✅ Gone — `adjustItem` ignored `unit_type` when moving stock | 🔴 | `OrderService.php:344` |
+| 2 | ✅ Gone — `adjustOrderCharge` writes two rows outside a transaction | 🔴 | `LedgerService.php:529` |
+| 3 | ✅ Fixed — PO invoice numbering ignores soft-deleted POs | 🟠 | `PurchaseOrderService.php:31` |
+| 4 | ✅ Fixed — no lock between `checkStock` and `deductStock` | 🟠 | `InventoryService.php:18` |
+| 5 | ✅ Gone — `adjustItem` has no null-warehouse branch | 🟠 | `OrderService.php:355` |
 | 6 | Opening stock writes `inventory` with no transaction row | 🟠 | `ProductService.php:48` |
 | 7 | `ProductResource` N+1 on the product list | 🟠 | `ProductController.php:30` |
 | 8 | Two definitions of "unpaid" in the order feature | 🟠 | `OrderController.php:68` |
@@ -38,7 +39,7 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 | 21 | ✅ Fixed — dead `$otherPaymentsTotal` in `adjustPayment` | 🟢 | `LedgerService.php:501` |
 | 22 | `withTrashed()` on routes for non-soft-deleting models | 🟢 | `routes/api.php:74,81` |
 | 23 | `PurchaseOrderController::index` uses MySQL-only `YEAR()` | 🟢 | `PurchaseOrderController.php:24` |
-| 24 | `orders.discount` stored unclamped | 🟢 | `OrderService.php:182,244` |
+| 24 | ✅ Fixed — `orders.discount` stored unclamped | 🟢 | `OrderService.php:182,244` |
 | 25 | Docs contradict the code in four places | 🟢 | `docs/` |
 | — | Product / warehouse deletion cascades away history | 🔴 | see [DOMAIN_RULES.md](DOMAIN_RULES.md) §7 |
 
@@ -48,86 +49,15 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 
 ### 1. `OrderService::adjustItem` ignores `unit_type` when moving stock
 
-**Status**: ✅ Fixed — the delta is now converted to base units before any stock call. Covered by
-`OrderItemStockAdjustmentTest`.
-
-**File**: [`app/Services/OrderService.php:344`](../app/Services/OrderService.php)
-
-```php
-$oldQty = $item->quantity;
-$newQty = $data['quantity'] ?? $oldQty;
-$delta  = $newQty - $oldQty;
-
-if ($delta > 0) {
-    $this->inventory->checkStock($item->product_id, $item->warehouse_id, $delta);
-    $this->inventory->deductStock($item->product_id, $item->warehouse_id, $delta, …);
-} elseif ($delta < 0) {
-    $this->inventory->restoreStock($item->product_id, $item->warehouse_id, abs($delta), …);
-}
-```
-
-**The problem**: `$delta` is in the **line item's** units. `InventoryService` expects **base** units.
-Every other caller converts first — `createOrderAttempt` (line 116), `addItem` (line 428),
-`cancelOrder` (line 547) all check `$item->unit_type === 'secondary' && $product->conversion_factor`.
-`adjustItem` does not.
-
-**Concrete failure**: a product with `conversion_factor = 12`. A line for 2 boxes is 24 base units on
-the shelf. Editing the line to 3 boxes should deduct 12 more. It deducts **1**. The order says 3
-boxes; the warehouse thinks 25 units left. Every subsequent stock number for that product is wrong,
-and nothing surfaces the discrepancy.
-
-**Why it survived**: no test targets `adjustItem`'s stock effects. `RoleTest` exercises the
-*permission* around editing a partially-paid order, not the arithmetic.
-
-**Note**: this is mistake #5 on the AI collaboration guide's own list of recurring errors — *"Handling
-only `base` unit type — secondary lines corrupt stock counts if conversion is skipped."*
+**Status**: ✅ Gone. The items of a saved invoice can no longer be edited (invoices are final), so the method was
+removed. The lesson stays: `InventoryService` works in base units, so every caller converts first.
 
 ---
 
 ### 2. `adjustOrderCharge` writes two rows outside a transaction
 
-**File**: [`app/Services/LedgerService.php:529`](../app/Services/LedgerService.php)
-
-```php
-public function adjustOrderCharge(Order $order, float $newTotal): void
-{
-    LedgerEntry::where('reference_type', 'order')
-        ->where('reference_id', $order->id)
-        ->where('type', 'ORDER_CHARGE')
-        ->update(['amount' => $newTotal]);
-
-    $order->update(['total' => $newTotal]);   // ← second write, no transaction
-}
-```
-
-**The problem**: ADR-004's central invariant is *`orders.total` equals the `ORDER_CHARGE` entry's
-amount, always*. This method is the only thing that keeps them together — and it does two separate
-writes with no transaction of its own.
-
-**When it's safe**: called from `adjustItem` (line 374) and `addItem` (line 473), both already inside
-`DB::transaction`.
-
-**When it isn't**: called from `updateOrder` (line 490), which has **no transaction wrapper**:
-
-```php
-public function updateOrder(Order $order, array $data): Order
-{
-    if (isset($data['discount'])) $this->ensureOrderIsEditable($order);
-    $order->update($data);
-    if (isset($data['discount'])) {
-        $this->ledger->adjustOrderCharge($order, $this->recalculateTotal($order));
-    }
-    return $order->load(…);
-}
-```
-
-A `PATCH /orders/{id}` changing the discount does three unwrapped writes. A failure between them
-leaves the ledger and `orders.total` permanently disagreeing — the exact class of bug ADR-003 exists
-to prevent. Note also that this is one of the two *sanctioned* ledger mutations, which makes it the
-place where atomicity matters most.
-
-**The fix is one line** — wrap `adjustOrderCharge`'s body in `DB::transaction`. Nested transactions
-are safe in Laravel (savepoints), so the existing in-transaction callers are unaffected.
+**Status**: ✅ Gone. The method was removed: `orders.total` and its `ORDER_CHARGE` entry are written together
+when the invoice is created, in one transaction, and never changed.
 
 ---
 
@@ -135,63 +65,22 @@ are safe in Laravel (savepoints), so the existing in-transaction callers are una
 
 ### 3. Purchase-order invoice numbering ignores soft-deleted POs
 
-**File**: [`app/Services/PurchaseOrderService.php:31`](../app/Services/PurchaseOrderService.php)
-
-Compare the two invoice generators:
-
-| | `OrderService` | `PurchaseOrderService` |
-|---|---|---|
-| Lookup | `Order::withTrashed()` | `PurchaseOrder::` (**no** `withTrashed`) |
-| Filter | `invoice_number LIKE "{year}-%"` | `created_at BETWEEN` the year's UTC bounds |
-
-`PurchaseOrder` uses `SoftDeletes`, so the lookup silently excludes cancelled POs — but the UNIQUE
-index `(tenant_id, invoice_number)` does **not**.
-
-**Failure**: cancel the most recent PO of the year. The next PO regenerates that same number →
-duplicate-key violation → the retry loop runs → the lookup still excludes the trashed row → the same
-number again → three failed attempts → the `QueryException` propagates as a 500.
-
-**Confidence**: 🔍 Inferred from reading, not reproduced. The logic is clear, but I did not run it.
-`test_invoice_number_rolls_over_past_999_without_collision` exists for both services and tests a
-different scenario.
-
-**Fix**: add `->withTrashed()`, matching `OrderService`.
+**Status**: ✅ Fixed. `PurchaseOrderService::generateInvoiceNumber` counts cancelled purchases too. Covered by
+`PurchaseOrderNumberTest`.
 
 ---
 
 ### 4. No lock between `checkStock` and `deductStock`
 
-**File**: [`app/Services/InventoryService.php:18`](../app/Services/InventoryService.php)
-
-`checkStock` runs a plain `SELECT`; `deductStock` runs a separate `UPDATE`. Nothing holds a row lock
-between them. Two concurrent orders for the last 5 units both pass the check, then both decrement.
-
-**Why it isn't 🔴**: `inventory.quantity` is `UNSIGNED INTEGER`, so the second decrement errors at the
-DB rather than going negative, and the transaction rolls back. Stock cannot actually be corrupted —
-the user just gets a 500 instead of a clean "insufficient stock" 422.
-
-**Why it's still worth noting**: `PaymentService` solves the identical read-then-write race properly
-with `lockForUpdate()`, with detailed comments about MySQL REPEATABLE READ snapshots. The stock path
-got none of that attention. See [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) B10.
-
-**Also**: `checkStock` issues **three** queries per call (inventory, product, warehouse) — the last
-two only to build the error message, fetched even on the happy path. In a 20-line order that's 60
-queries where 20 would do.
+**Status**: ✅ Fixed. `StockFulfillmentService::fulfill` locks the stock rows before it checks them, so the second
+of two sales waits and gets a clear 422. `InventoryService::deductStock` locks its row and checks it too.
 
 ---
 
 ### 5. `adjustItem` has no null-warehouse branch
 
-**File**: [`app/Services/OrderService.php:355`](../app/Services/OrderService.php)
-
-Every other stock path is wrapped in `if ($warehouseId)` (ADR-007). `adjustItem` calls
-`checkStock($item->product_id, $item->warehouse_id, $delta)` unconditionally, and `checkStock`'s
-signature is `int $warehouseId`. A legacy line item with `warehouse_id = null` throws a `TypeError`
-→ 500.
-
-**Reachability**: low today — both order FormRequests mark `warehouse_id` **required**, so new orders
-can't have null warehouses. This affects legacy rows only. Listed as recurring AI mistake #4:
-*"Forgetting the null-warehouse branch when adding stock-touching code."*
+**Status**: ✅ Gone. The method was removed, and `order_items.warehouse_id` is NOT NULL
+([ADR-010](01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md)).
 
 ---
 
@@ -442,13 +331,8 @@ treatment. 🔍 Presumably no test exercises that endpoint's `years` field.
 
 ### 24. `orders.discount` is stored unclamped
 
-`OrderService.php:182` writes `'discount' => $data['discount'] ?? 0` to the row. Line 244 then clamps
-it for the total calculation: `max(0, min($data['discount'] ?? 0, $totalAmount))`. So a discount
-larger than the subtotal is stored raw while the total uses the clamped value.
-
-Downstream `recalculateTotal()` re-clamps with `max(0, …)`, so the total never goes negative — but
-`OrderResource` returns the raw `discount` to the UI, which will display a discount larger than the
-subtotal.
+**Status**: ✅ Fixed. `OrderService::resolveDiscount` limits the discount to between 0 and the subtotal, and that
+value is what gets saved.
 
 ### 25. Docs contradict the code
 
@@ -477,7 +361,7 @@ was never fully built; since ADRs are immutable, they need superseding entries r
 | Two ledger schemas (`type`-based and `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by. |
 | Arabic validation messages | The users are Arabic-speaking merchants. Do not translate. |
 | `manual_total`, price overrides, backdated `order_date` | Merchant escape hatches. Flexibility is the feature. Do not add validation that blocks them. |
-| `manual_total` cleared by a later discount or item edit | Business rule: `manual_total` and `discount` are mutually exclusive. Tested in `ManualTotalTest`. |
+| The discount is saved as `0` when `manual_total` is set | Business rule: the two are mutually exclusive. Tested in `ManualTotalTest`. |
 | Two different groupings (`$aggregated` and `$mergedItems`) over the same lines | Different keys for different jobs — see [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) §6. |
 | `lockForUpdate()` on reads that look like plain sums in `PaymentService` | Required — a plain read would reuse the pinned REPEATABLE READ snapshot. The comments explain it. |
 | Microsecond timestamps on three tables | Feed ordering depends on them. |
@@ -490,13 +374,13 @@ was never fully built; since ADRs are immutable, they need superseding entries r
 Not a mandate — my reading of impact vs effort. Everything here is a small diff.
 
 **Do first (correctness, all small):**
-1. ~~#1 — `adjustItem` unit conversion.~~ ✅ Fixed, with `OrderItemStockAdjustmentTest`.
-2. #2 — wrap `adjustOrderCharge` in `DB::transaction`. One line.
+1. ~~#1 — `adjustItem` unit conversion.~~ ✅ Gone.
+2. ~~#2 — wrap `adjustOrderCharge` in `DB::transaction`.~~ ✅ Gone.
 3. #11 — extract the balance type lists to constants. One refactor, removes a whole bug class.
 
 **Do soon (cheap wins):**
 4. #7 — eager-load `inventories.warehouse`. One line, and speed is the stated #1 requirement.
-5. #3 — add `withTrashed()` to PO invoice numbering. One word.
+5. ~~#3 — add `withTrashed()` to PO invoice numbering.~~ ✅ Fixed.
 6. #25 — fix the two stale lines in the AI guide. They actively mislead every future AI session,
    which is a compounding cost.
 
@@ -511,8 +395,6 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
   needs a soft-delete/archive decision and a migration.
 - #13 — extracting `ReportController` into a service. Real improvement, real churn, no behaviour
   change. Only worth it if reports are about to grow.
-- #5 — the null-warehouse branch. Fix it, or decide ADR-007's null case is dead and make
-  `warehouse_id` NOT NULL on `order_items` too. Don't leave it half-supported.
 
 ---
 

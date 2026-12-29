@@ -316,7 +316,6 @@ hours of every Cairo morning.
 |---|---|---|
 | `QuickSaleModal` | `POST /orders` with `pay_immediately: true` + walk-in customer | **The whole of Quick Sale.** There is no separate backend flow. |
 | `RefundModal` | `POST /customers/{id}/refund` | Chooses between payment-target and order-level refund |
-| `AddItemModal` | `POST /orders/{id}/items` | Subject to `ensureOrderIsEditable` |
 | `ExpenseModal` | `POST`/`PATCH /expenses` | |
 | `EditReceiptModal` | `PATCH /receipts/{receipt}` or `PATCH /supplier-receipts/{supplierReceipt}` | Corrects a customer or a supplier payment; `components/receipts/kinds.js` holds what differs |
 | `CancelSupplierPaymentModal` | `DELETE /supplier-receipts/{supplierReceipt}` | The whole payment, no partial. Suppliers only |

@@ -1,6 +1,6 @@
-# Order Lifecycle — Create, Pay, Adjust, Cancel
+# Order Lifecycle — Create, Pay, Cancel
 
-The complete life of a sale. All flows in `OrderService`/`PaymentService`, all inside `DB::transaction` (one known gap noted below).
+The complete life of a sale. All flows in `OrderService`/`PaymentService`, all inside `DB::transaction`.
 
 ## Creation (`OrderService::createOrder`)
 
@@ -36,19 +36,15 @@ Key subtleties:
 
 Status is always derived: **unpaid → partially paid → settled** is a spectrum computed from `Order::settledAmount()` vs `total`. There is no status column and there must never be one.
 
-## Adjustment (post-creation edits)
+## After saving: the invoice is final
 
-| Edit | Path | Stock | Ledger |
-|---|---|---|---|
-| Item quantity/price | `adjustItem` | Increase: `fulfill` at the line's recorded location (a shelf line refills from storage) / decrease: restore to that location | Clear `manual_total`, recompute items − discount → `adjustOrderCharge` |
-| Add item | `addItem` (merges into an existing identical shelf line if present) | `fulfill` at the shelf | same |
-| Discount | `updateOrder` | none | same |
-| Manual total | `updateOrder` | none | Set `discount = 0`, `adjustOrderCharge(manual_total)` |
+Items, quantities, prices, the discount and `manual_total` can't change. The API answers 422 (`order_is_final`). More products need a new invoice; a mistake is fixed by cancelling.
 
-Discount and manual total go through the same payment guard as item edits (fully paid → locked; partially paid → manager/admin only). A notes/`order_date`-only edit touches no money and skips the guard.
-| Payment amount/method | `PaymentService::editReceipt` | none | `RECEIPT_REVERSAL`, then new `PAYMENT` / `CREDIT_APPLY` entries ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); blocked after a refund or a cancel |
-
-⚠️ `adjustItem` currently lacks a `DB::transaction` wrapper (unlike `addItem`) — a mid-flight failure can deduct stock without updating the ledger. Known gap; wrap it when next touched.
+| What can still change | Path | Effect |
+|---|---|---|
+| Notes | `updateOrder` | No stock, no ledger |
+| `order_date` | `updateOrder` | Only on the day the invoice was entered. Never on an opening balance or an invoice with an active return |
+| A wrong payment | `PaymentService::editReceipt` | `RECEIPT_REVERSAL`, then new `PAYMENT` / `CREDIT_APPLY` entries ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); blocked after a refund or a cancel |
 
 **After a customer return**: while an invoice has an active return it can't be cancelled and its date can't change (notes still can); an invoice that received a return offset can't be cancelled either. See [returns.md](returns.md).
 
@@ -82,6 +78,5 @@ Net ledger effect of create→cancel is always zero. Worked example, 100 EGP ord
 
 ---
 **Related documents**: [Orders](../06-domain/orders.md), [Payments & Credit](../06-domain/payments-and-credit.md), [Financial Calculations](financial-calculations.md).
-**Future improvements**: transaction-wrap `adjustItem`; decide whether cancelling should be blocked or cascaded when items were partially adjusted after payments.
 **Open questions**: is un-cancelling (restore) ever needed? Currently impossible (stock/ledger unwound).
 **Last review checklist**: [ ] flowcharts match `OrderService` code paths, [ ] worked example still balances. Last reviewed: 2026-07-08.

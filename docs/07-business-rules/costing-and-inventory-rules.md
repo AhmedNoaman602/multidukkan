@@ -24,8 +24,6 @@ State (`inventory.quantity`) and history (`inventory_transactions`) move togethe
 | Event | Movement | Notes |
 |---|---|---|
 | Order created | deduct per warehoused line | after aggregate `checkStock` across duplicate lines (two lines of the same product+warehouse are checked as their sum — prevents passing two checks that jointly oversell) |
-| Order item qty increased | check + deduct the delta | |
-| Order item qty decreased | restore the delta | |
 | Order cancelled | restore every warehoused line | secondary converted to base via the item's product |
 | PO created | receive (increment) per warehoused line | |
 | PO cancelled | deduct what was received | refused when the received stock is no longer there, so it can't go below zero |

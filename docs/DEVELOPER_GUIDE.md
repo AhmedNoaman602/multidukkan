@@ -179,7 +179,7 @@ This is where the system actually lives. Eight services:
 | Service | Owns | Called by | Calls |
 |---|---|---|---|
 | `LedgerService` | All money truth: balances, charges, payments applied, credit, refunds | Everything financial | nothing (leaf) |
-| `OrderService` | Order lifecycle: create, add/adjust item, update, cancel | `OrderController` | `InventoryService`, `LedgerService` |
+| `OrderService` | Order lifecycle: create, update notes and date, cancel | `OrderController` | `InventoryService`, `LedgerService` |
 | `PaymentService` | Direct payment, auto-payment, FIFO distribution | `PaymentController` | `LedgerService` |
 | `InventoryService` | Every mutation of `inventory.quantity` + its transaction log | `OrderService`, `PurchaseOrderService`, `ProductController`, `InventoryController` | nothing (leaf) |
 | `PurchaseOrderService` | PO lifecycle + weighted-average costing | `PurchaseOrderController` | `InventoryService`, `LedgerService` |
@@ -347,8 +347,7 @@ graph LR
     `unit='pcs'`, `secondary_unit='box'`, `conversion_factor=12`.
   - `opening_quantity` — written once at creation, never touched again.
 - **Rule that must hold**: **stock is always stored in base units.** Every service that accepts a
-  `unit_type` multiplies by `conversion_factor` before touching inventory. ⚠️ Except
-  `OrderService::adjustItem` — see [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #1.
+  `unit_type` multiplies by `conversion_factor` before touching inventory.
 
 ### Supplier ↔ Product
 
@@ -377,14 +376,13 @@ graph LR
 - **Snapshots** (ADR-005): `orders.customer_name_snapshot`, `order_items.product_name` and
   `unit_price`. An invoice renders from these, never from live product/customer rows.
 - **Stored vs derived**:
-  - `orders.total` — **stored** (ADR-004). Written at creation, afterwards only via
-    `LedgerService::adjustOrderCharge`.
+  - `orders.total` — **stored** (ADR-004). Written once at creation, never changed.
   - `orders.status` — **never stored**. Derived in `OrderResource::resolveStatus()` as
     `settledAmount() >= total ? 'paid' : 'unpaid'`.
   - `orders.order_date` — the *business* calendar date the shop puts on the order. Distinct from
     `created_at`, which is the true UTC creation instant. Backdating changes only `order_date`.
-- **Editability rules** (`OrderService::ensureOrderIsEditable`): no payments → anyone; partially paid
-  → `tenant_admin`/`store_manager` only; fully settled → nobody.
+- **Final once saved** (`OrderService::updateOrder`): only the notes can change, and `order_date` on the
+  day the invoice was entered. More products need a new invoice; a mistake is fixed by cancelling.
 
 ### Payments & Ledger
 
@@ -498,7 +496,7 @@ sequenceDiagram
 | 10 | Per merged line: insert `order_item`, `deductStock(...)`, accumulate `$totalAmount` | `$totalAmount` is summed from the *persisted* item (`unit_price × quantity`) so it matches what the invoice will render. |
 | 11 | `$balanceBefore = getBalance(...)`; `$creditAvailable = max(0, -$balanceBefore)` | A negative balance means the customer is in credit. Read **before** the charge is posted. |
 | 12 | If `manual_total` is set: `$discount = 0`, `$chargeAmount = manual_total`. Otherwise `$discount = resolveDiscount(...)`, `$chargeAmount = total − discount` | `manual_total` is a deliberate merchant escape hatch (ADR-004) — the owner overrides the computed number at the till. It is not validated against the item math, and it replaces the discount rather than stacking with it. |
-| 13 | `$order->update(['discount' => ..., 'manual_total' => ..., 'total' => $chargeAmount])` | The one and only place `orders.total` is written outside `adjustOrderCharge`. |
+| 13 | `$order->update(['discount' => ..., 'manual_total' => ..., 'total' => $chargeAmount])` | The only place a sale's total is written. It never changes after this. |
 | 14 | `chargeOrder(...)` → `ORDER_CHARGE` ledger entry | The ledger is what balances are computed from. `orders.total` is a performance cache of this number. |
 | 15 | If credit was available: create a `Payment` with `method='credit'`, `is_auto_reversible=true`, then post **both** `PAYMENT` and `CREDIT_CONSUMED` | Two entries because they answer two questions: `PAYMENT` reduces what's owed on this order; `CREDIT_CONSUMED` records that the credit pot shrank. Without the second, `getCreditBalance()` would still show the credit as available. |
 | 16 | If `pay_immediately`: create a cash `Payment` for `chargeAmount − applyAmount` and post `PAYMENT` | This is the Quick Sale path. Inside the same transaction, so payment failure rolls back the order. |
@@ -531,8 +529,7 @@ Differences from a normal order, all of which fall out of those fields:
    customer debt lists or the dashboard's `total_owed`.
 2. `pay_immediately` triggers block 16 above — a cash `Payment` and a `PAYMENT` ledger entry inside
    the same transaction.
-3. The order is settled on arrival, so `OrderResource` reports `status: 'paid'` immediately and
-   `ensureOrderIsEditable` will refuse any later edit.
+3. The order is settled on arrival, so `OrderResource` reports `status: 'paid'` immediately.
 
 Everything else — stock deduction, snapshots, invoice numbering, audit rows — is identical.
 
@@ -744,7 +741,7 @@ and they happen in a specific order for a reason.
 | **Existence checks** | "Do these IDs point at real rows I'm allowed to see?" | `exists:` rules + `BelongsToTenant`, re-checked in the service by `whereIn` + count comparison | 422 (request) or 404 (service) |
 | **Authorization** | "Is *this user* allowed to do this at all?" | `$this->authorize(...)` → Policy | 403 |
 | **Aggregation** | "How much of this product am I really taking off this shelf?" | `OrderService`, `$aggregated` | never fails — it's arithmetic |
-| **Business validation** | "Does the shop's state permit this?" (enough stock, order not locked, not already paid) | Services: `checkStock`, `ensureOrderIsEditable`, payment guards | 422 |
+| **Business validation** | "Does the shop's state permit this?" (enough stock, invoice not final, not already paid) | Services: `StockFulfillmentService::fulfill`, `OrderService::updateOrder`, payment guards | 422 |
 
 ### What aggregation actually is
 
@@ -1024,24 +1021,25 @@ parent. `User` has one but does not use the trait: every user query is scoped by
 
 ---
 
-### `OrderService::ensureOrderIsEditable(Order $order): void`
+### `OrderService::updateOrder(Order $order, array $data, User $user): Order`
 
-**One sentence.** The tiered lock that decides whether an order's money may still be changed.
+**One sentence.** Changes the only two things a saved invoice still allows: its notes and its date.
 
 **The rule.**
 
-| Order state | Who may edit |
+| Sent | Result |
 |---|---|
-| No payments | anyone with `update` permission |
-| Partially paid | `tenant_admin`, `store_manager` only |
-| Fully settled | nobody — needs a new invoice |
+| `discount`, `discount_type` or `manual_total` | 422: the invoice is final |
+| `notes` | saved |
+| a new `order_date` | saved only on the day the invoice was entered. Refused on an opening balance, and while the invoice has an active return |
+
+Changing or adding an item has its own two routes, and both always answer 422 with the same message.
 
 "Settled" counts **all** payments including store credit (`Order::settledAmount()`); "cash received"
 (`cashReceived()`) excludes credit and is used for refundability. Two different questions, two
 different methods — don't mix them up.
 
-**Called by**: `adjustItem`, `addItem`, and `updateOrder` **only when `discount` is present** (notes
-and `order_date` carry no money implications).
+**Called by**: `OrderController::update`.
 
 ---
 
@@ -1110,12 +1108,8 @@ date column     → = '2026-08-21'
 
 ### Edge cases and remaining gaps
 
-- ⚠️ `PurchaseOrderService::generateInvoiceNumber` filters by `created_at` between the year's UTC
-  bounds; `OrderService`'s filters by the `invoice_number` prefix instead. The order version also
-  uses `withTrashed()`; the PO version does not. See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #3.
-- ❓ Purchase orders have no `order_date` field at all — they are filtered and reported on
-  `created_at`. Whether a merchant needs to backdate a PO is a product question I can't answer from
-  the code.
+- Invoice and purchase numbers both use the shop's year, and both count cancelled ones, so a number is
+  never used twice.
 - `payments.paid_at` is `now()` (UTC instant) with no backdating path.
 - Tests: `tests/Feature/TimezoneTest.php` covers ~23 cases including new-year invoice rollover,
   after-midnight filtering, and "totals are identical wherever the owner is". This area is unusually
@@ -1254,7 +1248,7 @@ long-lived with no configured expiry ❓. Logout deletes the current token only.
 | Adjust **inventory** | ✅ | own store only | ❌ |
 | Create **order** | ✅ | ✅ | ✅ |
 | Delete (cancel) **order** | ✅ | ✅ | ❌ |
-| Edit a **partially-paid** order | ✅ | ✅ | ❌ |
+| Edit an order's **notes or date** | ✅ | own store | own store (the app shows them no edit button) |
 | Create **payment** | ✅ | ✅ | ✅ |
 | Update **payment** | ✅ | ❌ | ❌ |
 | Create / update **customer** | ✅ | ✅ | ✅ |
@@ -1299,7 +1293,7 @@ FormRequest is the mass-assignment guard in those paths.**
 | Staff tries to cancel an order | `OrderPolicy::delete` → 403 | `OrderController::destroy` |
 | Manager adjusts another store's inventory | `InventoryPolicy::adjust` store check → 403 | tested in `RoleTest` |
 | Staff reads the tenant's total debt | Dashboard omits the fields entirely for staff | `DashboardController` |
-| Someone edits a fully-paid order | `ensureOrderIsEditable` → 422 | `OrderService` |
+| Someone edits the items or total of a saved order | `order_is_final` → 422 | `OrderController`, `OrderService::updateOrder` |
 | Double-refunding a payment | `lockForUpdate` + `refunded_amount` check | `LedgerService::issueRefund` |
 
 ---
@@ -1415,9 +1409,7 @@ tests and less precise failure messages.
 
 ⚠️ Based on reading both the tests and the code:
 
-1. **`OrderService::adjustItem` / `addItem`** — no test file targets them directly. `RoleTest`
-   exercises the *permission* around partially-paid edits, but the stock/ledger consequences of an
-   item edit are untested. This is exactly where [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #1 lives.
+1. ~~**Editing the items of a saved order**~~ — gone: invoices are final, and the refusal is tested.
 2. **Secondary-unit orders** — `PurchaseOrderMoneyTest` covers conversion on the purchase side;
    nothing covers a *sale* in secondary units end-to-end.
 3. ~~**Concurrency**~~ — covered since: `tests/Concurrency/` runs real requests at the same time.

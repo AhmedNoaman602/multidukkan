@@ -25,12 +25,12 @@ Run this before **every pull request merge** and before accepting **every AI-gen
 
 - [ ] 🔴 **Every operation touching ≥2 of {orders, payments, ledger_entries, inventory} is inside one `DB::transaction`.**
   *Why*: a half-committed sale (stock deducted, no ledger charge) is data corruption that no later code can detect.
-  *Mistake*: the known `adjustItem` gap — stock moved, then an unwrapped ledger update that can fail independently.
+  *Mistake*: moving the stock in one transaction and writing the ledger after it, where it can fail on its own.
   *Verify*: trace every write in the changed code path; are all of them inside the same transaction closure?
 
-- [ ] **Order status is derived, never stored; `orders.total` is written only via `LedgerService::adjustOrderCharge` after creation.**
-  *Why*: ADR-004's write-funnel is what makes a stored total safe.
-  *Mistake*: `$order->update(['total' => ...])` anywhere outside `OrderService::createOrder`/`adjustOrderCharge`; adding a `status` column "for filtering".
+- [ ] **Order status is derived, never stored; `orders.total` is written once at creation and never changed.**
+  *Why*: invoices are final (ADR-004). A total that never moves can't disagree with its ledger charge.
+  *Mistake*: `$order->update(['total' => ...])` on a saved invoice, or any code that edits its items, prices or discount; adding a `status` column "for filtering".
   *Verify*: grep the diff for `'total'` and `status` writes on orders.
 
 - [ ] **Snapshot semantics preserved: historical display reads snapshot columns, never live joins.**

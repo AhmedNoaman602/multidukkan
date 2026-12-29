@@ -163,7 +163,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Snapshot** | `customer_name_snapshot` |
 | **Indexes** | `(tenant_id, invoice_number)` UNIQUE, `(tenant_id, created_at)`, `(tenant_id, customer_id)` |
 | **Lifecycle** | Mutable (narrowly) · **Soft deleted** — cancellation *is* soft delete |
-| **Stored vs calculated** | `total` **stored** (ADR-004), written only by `OrderService::createOrder` and `LedgerService::adjustOrderCharge`. **Status is never stored** — derived in `OrderResource`. |
+| **Stored vs calculated** | `total` **stored** (ADR-004), written once when the invoice is created (`OrderService`, or `OpeningBalanceService` for an opening balance). **Status is never stored** — derived in `OrderResource`. |
 | **Deletion** | `OrderObserver::deleting` refuses while the charge is not reversed, so only `cancelOrder` can do it. |
 | **Why two date columns** | `order_date` is what the merchant writes on the invoice and can backdate. `created_at` is when the row was actually inserted, so an order and its ledger entry always agree about when the system saw it. |
 
@@ -175,13 +175,13 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 |---|---|
 | **Purpose** | The lines of a sale, frozen at sale time. |
 | **PK** | `id` · **No `tenant_id`** — isolated through `order_id` |
-| **FKs** | `order_id` → `orders` **RESTRICT**, `product_id` → `products` **RESTRICT**, `warehouse_id?` (nullable, added later) |
+| **FKs** | `order_id` → `orders` **RESTRICT**, `product_id` → `products` **RESTRICT**, `warehouse_id` → `warehouses` **RESTRICT** (NOT NULL) |
 | **Snapshot columns** | `product_name`, `unit_price` (ADR-005) |
 | **Other** | `quantity` INTEGER, `unit_type` (`base`/`secondary`) |
-| **Lifecycle** | Mutable via `OrderService::adjustItem`/`addItem` only, and only while the order is editable |
+| **Lifecycle** | Written with the invoice, never changed: invoices are final |
 | **Deletion** | RESTRICT on both parents — the database itself refuses to orphan a line item |
 | **Key rule** | An invoice renders `product_name` and `unit_price` from *this* row. Never re-join `products` for historical display. |
-| **Null warehouse** | ADR-007's "no warehouse = no stock movement" branch. In practice unreachable for new orders — `StoreOrderRequest` and `StoreOrderItemRequest` both mark `warehouse_id` **required**. 🔍 |
+| **Location** | `warehouse_id` is where the stock left from: the store's shelf. The server sets it; `StoreOrderRequest` refuses it in the request ([ADR-010](01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md)). |
 
 ---
 

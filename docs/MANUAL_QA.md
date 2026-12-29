@@ -237,34 +237,14 @@ This is the invariant that matters most: **stock is always stored in base units.
 | Cash payment | `450` |
 | `OrderResource.subtotal` | `500` (sum of lines — they legitimately differ) |
 
-- [ ] On an unpaid order's detail page, edit only the notes of an order with a manual total → total unchanged
-- [ ] Edit mode → set a manual total → discount becomes `0`, total = manual total
-- [ ] Edit mode → clear the manual total and enter a discount → `manual_total` becomes `null`, total = subtotal − discount
-- [ ] Now **edit a line item** on a manual-total order
+- [ ] Open that order, edit only its notes → total unchanged
 
-⚠️ **Expect `manual_total` to be cleared** — `recalculateTotal()` recomputes from
-`SUM(unit_price × quantity) − discount`. Intended behaviour, not a bug.
+### 4d. A saved invoice is final
 
-### 4d. Editing items
-
-- [ ] On the **secondary-unit** order from 4b, change the quantity from 3 boxes to 4
-
-| | |
-|---|---|
-| Should deduct | **12** more base units |
-
-Regression check for [CODEBASE_NOTES #1](CODEBASE_NOTES.md) (fixed) — `adjustItem` used to deduct
-**1** here because it didn't convert by `unit_type`.
-
-```sql
-SELECT quantity FROM inventory WHERE product_id = <id> AND warehouse_id = <id>;
-```
-
-### 4e. Edit locks
-
-- [ ] Pay part of an order, then try to edit an item **as `store_staff`** → blocked (422)
-- [ ] Same edit as `store_manager` → allowed
-- [ ] Fully settle an order, then try to edit → blocked for **everyone**
+- [ ] Open an order entered today, press edit → only the date and the notes can change
+- [ ] Items, prices, discount and total have no edit field, paid or not
+- [ ] An order entered on an earlier day → only the notes can change
+- [ ] As `store_staff` → no edit button
 
 **Recall**: why is stock aggregated by `product + warehouse` for the check, but merged by
 `product + warehouse + unit_type` for the rows?
@@ -289,7 +269,7 @@ Telescope and confirm that for yourself — there is no separate Quick Sale back
 | `ledger_entries` | 1 — `PAYMENT` |
 
 - [ ] Order shows `status: paid` immediately
-- [ ] Try to edit it → blocked (it's fully settled)
+- [ ] Open it, press edit → only the date and the notes can change (invoices are final)
 - [ ] Confirm it does **not** appear in the dashboard's `total_owed` or the debtor list (walk-in
       customers are excluded)
 
@@ -555,7 +535,7 @@ Create a `store_manager` and a `store_staff` bound to one store. Log in as each.
 | Adjust inventory | ✅ | own store | ❌ |
 | Create order / payment / customer | ✅ | ✅ | ✅ |
 | Cancel order | ✅ | ✅ | ❌ |
-| Edit a partially-paid order | ✅ | ✅ | ❌ |
+| Edit an order's notes or date | ✅ | ✅ | ❌ (no button) |
 | Delete customer | ✅ | ❌ | ❌ |
 | Add customer credit | ✅ | ✅ | ❌ |
 | Expenses (any) | ✅ | own store, own rows | ❌ |
@@ -587,7 +567,6 @@ Fill this in as you go. Don't fix anything until the flow is finished.
 | Opening stock writes no `inventory_transactions` row | [CODEBASE_NOTES #6](CODEBASE_NOTES.md) |
 | Orders-list `unpaid_amount` ignores credit payments | [CODEBASE_NOTES #8](CODEBASE_NOTES.md) |
 | `cost_price` not rolled back on PO cancel | [ARCHITECTURE_DECISIONS A8](ARCHITECTURE_DECISIONS.md) |
-| `manual_total` cleared on a later discount or item edit | Tested, intentional |
 | Product list N+1 on `inventories.warehouse` | [CODEBASE_NOTES #7](CODEBASE_NOTES.md) |
 
 ---
