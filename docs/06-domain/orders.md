@@ -11,11 +11,11 @@ An order is a **sale event**: an immutable-ish snapshot of what was sold, to who
 | `discount` | Order-level absolute discount | Clamped to `[0, items_total]`. Always `0` while `manual_total` is set |
 | `manual_total` | Owner's override of the charge, nullable | `null` = no override. Mutually exclusive with `discount`: setting it zeroes the discount. Set at creation only |
 | `total` | **Stored** final charge | Written once at creation, never changed ([ADR-004](../01-architecture/decisions/ADR-004-stored-order-total.md)). Equals `manual_total` when one is set — the owner can charge any amount regardless of computed items total |
-| `order_date` | Optional backdating | Sets `created_at` directly (timestamps temporarily disabled). Reports and FIFO payment ordering use `created_at`, so backdated orders sort historically — intended |
+| `order_date` | The date on the invoice, can be backdated | A calendar date; `created_at` stays the real moment it was entered. Reports and the order list use `order_date`. Payments use `created_at` (oldest entered first), so a backdated invoice does not jump the queue |
 | `created_by` | User who made the sale | |
 | `deleted_at` | Soft delete = **cancelled** | Cancellation ≠ removal; see lifecycle doc |
 
-**Status is never stored.** `Order::isSettled()` (all payments incl. store-credit ≥ total) and `Order::cashReceived()` (real money only, excludes `is_auto_reversible` credit payments) are the two distinct questions — don't conflate them. "Unpaid" queries use `scopeWhereUnpaid` (SQL subquery on payments net of refunds).
+**Status is never stored.** `Order::isSettled()` (all payments incl. store-credit ≥ total) and `Order::cashReceived()` (real money only, `counts_as_cash = true`: no store credit, no return offsets) are the two distinct questions — don't conflate them. "Unpaid" queries use `scopeWhereUnpaid` (SQL subquery on payments net of refunds).
 
 ## Order items — schema highlights
 

@@ -11,9 +11,9 @@ stock_qty  = input_qty  × conversion_factor
 unit_price = input_price(or tier price) × conversion_factor   // price per secondary unit
 ```
 
-Conversion currently lives in three places (`OrderService`, `PurchaseOrderService`, `InventoryService::adjustStock`). **Any change to conversion semantics must hit all three** — a partial change silently corrupts stock. (Standing refactor candidate: extract a `UnitConverter`.)
+The factor comes from one place, `Product::factorFor($unitType)`. Sales, purchases, transfers, manual adjustments and opening stock all call it. Each line then saves its own `conversion_factor`, and everything later (cancel, returns, reports) uses the saved one, usually through the line's `baseQuantity()`. **Never convert an old line with the product's factor of today**: if the box size changed, stock would come back wrong.
 
-Edge case: a product with a secondary unit but `conversion_factor` null/0 falls back to base behavior everywhere (`&& $product->conversion_factor` guards). Don't remove those guards.
+Edge case: a product with a secondary unit but `conversion_factor` null/0 counts as base units. `factorFor` returns 1 for it; don't remove that check.
 
 ## Rule 2 — Every stock mutation writes a transaction row
 
@@ -51,7 +51,9 @@ Consequences to remember:
 
 ## Rule 5 — Profit
 
-`unit_profit = sale unit_price − product.cost_price` (as-of-now cost). Reports computing margin must state this caveat until cost is snapshotted on order items at sale time (planned improvement — would make historical profit exact).
+The cost of a sold line is `quantity × conversion_factor × order_items.unit_cost_at_sale`. `unit_cost_at_sale` is the product's cost per base unit, saved when the invoice is created and never changed, so a later purchase doesn't move the profit of an old sale. `NULL` means the cost is unknown: that invoice is left out of profit. Formulas: [financial-calculations.md](financial-calculations.md#expenses--net-profit-implementations-expenseservice-reportcontroller).
+
+A product's `profit_margin` does use today's `products.cost_price`: it is about the next sale, not a past one.
 
 ## Two requests at the same time
 
@@ -60,6 +62,6 @@ Consequences to remember:
 
 ---
 **Related documents**: [ADR-008](../01-architecture/decisions/ADR-008-weighted-average-costing.md), [Inventory & Warehouses](../06-domain/inventory-and-warehouses.md), [Suppliers & POs](../06-domain/suppliers-and-purchase-orders.md).
-**Future improvements**: `UnitConverter` extraction; cost snapshot on order items.
+**Future improvements**: none planned.
 **Open questions**: per-warehouse costing — no requirement yet, revisit only if warehouses get different acquisition costs systematically.
-**Last review checklist**: [ ] conversion sites still exactly three, [ ] cost spec matches `PurchaseOrderService`. Last reviewed: 2026-07-08.
+**Last review checklist**: [ ] every conversion still goes through `Product::factorFor` or the line's saved factor, [ ] cost spec matches `PurchaseOrderService`. Last reviewed: 2026-07-08.

@@ -531,7 +531,7 @@ Create a `store_manager` and a `store_staff` bound to one store. Log in as each.
 | Cancel order | ✅ | ✅ | ❌ |
 | Edit an order's notes or date | ✅ | ✅ | ❌ (no button) |
 | Delete customer | ✅ | ❌ | ❌ |
-| Add customer credit | ✅ | ✅ | ❌ |
+| Correct a customer payment | ✅ | own store, not the owner's | own, same day |
 | Expenses (any) | ✅ | own store, own rows | ❌ |
 | Audit log | ✅ | ❌ | ❌ |
 | Dashboard financials | ✅ | ✅ | ❌ fields absent |

@@ -15,7 +15,7 @@ Auth hardening & roles (Sanctum in place; role *enforcement* pending), middlewar
 ## Next (ordered, not scheduled)
 
 1. **Hardening pass**: token expiry policy, reconciliation command.
-2. **Reports v2**: profit (requires cost snapshot on order items first), per-store views.
+2. **Reports v2**: per-store views (profit is built, from the cost saved on each invoice line).
 3. **Notifications**: low-stock alerts, debt reminders — first async/queue work in the project.
 
 ## Later (one line each, deliberately undesigned)

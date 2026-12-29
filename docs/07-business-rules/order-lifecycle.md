@@ -30,7 +30,7 @@ Key subtleties:
 - **Credit is consumed before cash, always, automatically.** The customer cannot owe-and-be-owed simultaneously after a new order (until credit runs out).
 - `pay_immediately` pays `chargeAmount − appliedCredit` — never double-pays the credit-covered part.
 - **The seller never picks a location.** Every line is sold from the store's shelf; a short shelf is refilled from the same store's storage in the same transaction, recorded as a `COMPLETED` replenishment transfer linked to the order, with no approval — `store_staff` sales use it too ([ADR-010](../01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md), [stock-transfers.md](../06-domain/stock-transfers.md)).
-- Backdating (`order_date`) rewrites `created_at`, which FIFO payment allocation and reports sort by. Intended behavior for entering historical sales.
+- Backdating changes only `order_date`, the date reports use. `created_at` stays the real moment, and payments go to the oldest `created_at` first, so a backdated invoice does not jump the queue.
 
 ## Payment (see [payments-and-credit.md](../06-domain/payments-and-credit.md) for the three entry paths)
 

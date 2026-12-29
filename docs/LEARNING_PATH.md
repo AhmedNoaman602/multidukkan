@@ -267,14 +267,15 @@ your model is wrong — find where.
 
 **Answer without looking:**
 1. Explain FIFO to a shopkeeper in one sentence.
-2. Why must `Order::lockForUpdate()->findOrFail()` be the **first** query in
-   `processDirectPayment`'s transaction? What goes wrong if a plain read comes first?
+2. Why does `processDirectPayment` lock the customer, then the order, **before** it adds up the
+   payments? What goes wrong if a plain read comes first?
 3. `settledAmount()` vs `cashReceived()` — which question does each answer, and where is each used?
 4. Customer pays 500 with three unpaid orders of 200, 150 and 100. What exists in the database
    afterwards?
 
-**Exercise**: read the `lockForUpdate` comment in `applyFifo` (line 212) until you can explain
-REPEATABLE READ snapshot pinning without the comment. Then look at `SupplierPaymentService` and
+**Exercise**: read `LedgerService::allocateOldestFirst` and its section in
+[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) until you can explain REPEATABLE READ snapshot pinning
+without the text. Then look at `SupplierPaymentService` and
 find what it locks first, and why that is enough. (It once had no lock: [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #12.)
 
 ---

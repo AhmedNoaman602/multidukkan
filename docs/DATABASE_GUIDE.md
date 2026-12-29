@@ -196,7 +196,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Lifecycle** | `refunded_amount` is incremented; `amount` and `method` never change. A wrong payment is replaced through its receipt ([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) |
 | **Deletion** | **Soft**, and only when its receipt is corrected. Cancelling an order leaves its payment rows in place. |
 | **The two flags that matter** | `is_auto_reversible = true` marks a **store-credit** payment: it settles debt but moved no cash, so it is excluded from refunds, from `cashReceived()`, and from the payments list endpoint. `refunded_amount` is the running counter every refundability check reads. |
-| **Scopes** | `cashOnly()` = `is_auto_reversible = false` · `creditOnly()` = true |
+| **Scopes** | `cashOnly()` = `counts_as_cash = true` (false for store credit and return offsets) · `creditOnly()` = `is_auto_reversible = true` |
 | ⚠️ | No index on `order_id` beyond the FK's implicit one, and no `(tenant_id, paid_at)` index despite the dashboard filtering on `paid_at`. 🔍 |
 
 ---

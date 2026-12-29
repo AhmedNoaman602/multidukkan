@@ -603,7 +603,8 @@ Three entry points, one rule: **money is applied oldest-order-first, and leftove
 
 ```
 BEGIN
-  Order::lockForUpdate()->findOrFail(order_id)     ← MUST be the first query in the transaction
+  reserve the idempotency key (same key again → return the first payment)
+  lock the customer row, then the order row     ← always in this order, before reading any payment
   totalAlreadyPaid = SUM(amount - refunded_amount) for this order
   if totalAlreadyPaid >= order.total  → 422 "already fully paid"
   remaining     = order.total - totalAlreadyPaid
@@ -613,15 +614,16 @@ BEGIN
   INSERT payment(appliedAmount)   +   PAYMENT ledger entry
 
   if excess > 0:
-      applyFifo(excess) across this customer's OTHER unpaid orders, oldest first
+      LedgerService::allocateOldestFirst(excess) across this customer's OTHER unpaid orders
       leftover → CREDIT_APPLY ledger entry ("overpayment credit")
 COMMIT
 ```
 
-The `lockForUpdate()` on the order being first is deliberate and commented in the code: under MySQL
-REPEATABLE READ, a plain read first would pin a snapshot, and a request unblocking from another
-transaction's lock would then compute against stale payment totals. A locking read always sees the
-latest committed row.
+Locking before any plain read is deliberate. Under MySQL REPEATABLE READ, the first plain read pins a
+snapshot, and a request that waited for another transaction's lock would then compute from stale
+payment totals. A locking read always sees the latest committed row. The customer comes first
+everywhere (payments, refunds, cancels), so two money requests for one customer run one after the
+other.
 
 #### `POST /payments/auto` — auto payment (`processAutoPayment`)
 
@@ -642,7 +644,7 @@ backdated order does not jump the queue 🔍), each allocated `min(remaining, or
 
 Two modes, chosen by which field is present:
 - `payment_id_target` — refund from one specific payment. `lockForUpdate`, reject if
-  `is_auto_reversible` (store credit is never cash-refundable), reject if amount exceeds
+  `counts_as_cash` is false (store credit and return offsets are never cash-refundable), reject if amount exceeds
   `amount − refunded_amount`.
 - `order_id` — refund across the order. Lock every cash payment, sum the refundable, reject if
   exceeded, then distribute FIFO by payment `id`, incrementing each `refunded_amount`.
@@ -883,7 +885,8 @@ formula, in one place.
 
 **The formula.**
 ```
-debits  = SUM(amount) WHERE type IN ('ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND')
+debits  = SUM(amount) WHERE type IN ('ORDER_CHARGE', 'CREDIT_CONSUMED', 'REFUND',
+                                     'CREDIT_PAYOUT', 'RECEIPT_REVERSAL')
 credits = SUM(amount) WHERE type IN ('PAYMENT', 'CREDIT_APPLY', 'REVERSAL')
 balance = round(debits - credits, 2)
 ```
@@ -895,15 +898,18 @@ balance = round(debits - credits, 2)
 | `ORDER_CHARGE` | debit | The sale created an obligation. |
 | `CREDIT_CONSUMED` | debit | Store credit was spent; the credit pot shrinks, so the net effect cancels the matching `PAYMENT`. |
 | `REFUND` | debit | Cash went back to the customer, so the payment that satisfied the charge no longer does. |
+| `CREDIT_PAYOUT` | debit | The customer took their credit as cash, so the shop owes them less. |
+| `RECEIPT_REVERSAL` | debit | A wrong payment was undone; its replacement is posted as new entries. |
 | `PAYMENT` | credit | Money (or credit) reduced the obligation. |
-| `CREDIT_APPLY` | credit | Credit was granted — manually, from an overpayment, or restored on cancel. |
+| `CREDIT_APPLY` | credit | Credit was granted — from an overpayment, a return, a cancel, or an opening balance. |
 | `REVERSAL` | credit | The charge was undone by a cancellation. |
 
 **Side effects.** None — pure read.
 
 **Related.** `getBalancesForCustomers()` is the **batched** version. Use it in any list or dashboard;
 calling `getBalance()` per row is an N+1 that has already shipped once and been fixed (`2abffa7`).
-`getCreditBalance()` answers a different question: `CREDIT_APPLY − CREDIT_CONSUMED`, floored at 0.
+`getCreditBalance()` answers a different question: `CREDIT_APPLY` (replaced receipts skipped)
+`− CREDIT_CONSUMED − CREDIT_PAYOUT`, floored at 0.
 
 ---
 
@@ -921,8 +927,8 @@ add one line to their account page saying "we gave you X back — so you owe us 
 would let them drift.
 
 **Step-by-step.**
-1. If `payment_id_target` is set: `lockForUpdate` that payment, reject if `is_auto_reversible` (store
-   credit is not cash), reject if the amount exceeds `amount − refunded_amount`, then increment.
+1. If `payment_id_target` is set: `lockForUpdate` that payment, reject if `counts_as_cash` is false
+   (store credit and return offsets are not cash), reject if the amount exceeds `amount − refunded_amount`, then increment.
 2. Else if `order_id` is set: lock all `cashOnly()` payments on the order ordered by `id`, sum the
    refundable from that **same locked set**, reject if exceeded, then distribute FIFO.
 3. Else: 422 "select an order or payment".
@@ -989,20 +995,21 @@ of the product, not of a location. ✅
 
 ---
 
-### `PaymentService::applyFifo(...)`
+### `LedgerService::allocateOldestFirst(...)`
 
-**One sentence.** Spends an overpayment across the customer's other unpaid orders, oldest first, and
-returns whatever is left over.
+**One sentence.** Plans how an amount is spread over the customer's unpaid orders, oldest first, and
+returns the plan and whatever is left over.
 
-**ELI5 😂.** They paid too much. Use the extra to clear their oldest unpaid bill, then the next, and
-hand back whatever still doesn't fit so the caller can turn it into credit.
+**ELI5 😂.** They handed over money. Clear their oldest unpaid bill, then the next, and hand back
+whatever still doesn't fit so the caller can turn it into credit.
 
-**Why the `lockForUpdate()` calls, explained.** This runs *nested inside*
-`processDirectPayment`'s transaction, which has already done a plain read. Under MySQL REPEATABLE
-READ, that first plain read pins a snapshot for the whole transaction — a subsequent plain `SUM()`
-would silently reuse it. A locking read always reads the latest committed data, which is the only
-way this sees what the lock unblocks into. This is written out in the code comments and is the
-subtlest correctness argument in the codebase.
+**It only plans.** It writes nothing: it returns `allocations` (order + amount) and `leftover`, and the
+caller writes the payments and ledger entries. Payments, overpayments, corrections and customer
+returns all use it, so the oldest-first rule lives in one place.
+
+**Why it locks the orders.** The caller holds the transaction and has already locked the customer. The
+unpaid orders are read with `lockForUpdate()`, because a locking read sees the latest committed data,
+while a plain read could reuse an older snapshot (REPEATABLE READ, see [§5.4](#54-payments)).
 
 ---
 
@@ -1263,10 +1270,9 @@ long-lived with no configured expiry ❓. Logout deletes the current token only.
 | Delete (cancel) **order** | ✅ | ✅ | ❌ |
 | Edit an order's **notes or date** | ✅ | own store | own store (the app shows them no edit button) |
 | Create **payment** | ✅ | ✅ | ✅ |
-| Update **payment** | ✅ | ❌ | ❌ |
+| Correct a **customer payment** | ✅ | own store, not one the owner recorded or corrected | own payments in their store, on the day received |
 | Create / update **customer** | ✅ | ✅ | ✅ |
 | Delete **customer** | ✅ | ❌ | ❌ |
-| Add **customer credit** | ✅ | ✅ | ❌ |
 | **Expenses** (any) | ✅ | own store, own rows | ❌ |
 | **Audit log** | ✅ | ❌ | ❌ |
 | Dashboard **financials** | ✅ | ✅ | ❌ (fields omitted from the payload) |

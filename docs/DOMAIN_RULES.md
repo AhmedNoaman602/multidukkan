@@ -180,11 +180,13 @@ you're writing for.
 
 1. `orders.total` == the amount on that order's `ORDER_CHARGE` entry, always.
 2. `getBalance()` and `getBalancesForCustomers()` must return the same number for the same customer.
-   ⚠️ They duplicate the type lists in two places and will drift silently if only one is edited.
+   Both read the same two lists: `CUSTOMER_DEBIT_TYPES` and `CUSTOMER_CREDIT_TYPES`.
 3. A customer's balance is never stored on `customers`.
-4. `getCreditBalance()` = `CREDIT_APPLY − CREDIT_CONSUMED`, floored at 0.
+4. `getCreditBalance()` = `CREDIT_APPLY` (replaced receipts skipped) `− CREDIT_CONSUMED − CREDIT_PAYOUT`,
+   floored at 0.
 5. `SUM(refunded_amount) <= amount` on every payment.
-6. Credit payments (`is_auto_reversible = true`) are never cash-refundable.
+6. Payments that are not cash (`counts_as_cash = false`: store credit, return offsets) are never
+   cash-refundable.
 
 ---
 
@@ -274,8 +276,8 @@ Three code paths implement the same policy:
 
 | Path | Trigger | Order source |
 |---|---|---|
-| `processAutoPayment` | `POST /payments/auto` (no order named) | `Order::whereUnpaid()->orderBy('created_at','asc')->lockForUpdate()` |
-| `applyFifo` | overpayment on `POST /payments` | same, excluding the order just paid |
+| `processAutoPayment` | `POST /payments/auto` (no order named) | `LedgerService::allocateOldestFirst`: unpaid orders by `created_at`, then `id`, locked |
+| `processDirectPayment` | overpayment on `POST /payments` | same, excluding the order just paid |
 | `issueRefund` (order mode) | `POST /customers/{id}/refund` with `order_id` | `Payment::cashOnly()->orderBy('id','asc')->lockForUpdate()` |
 
 Per order: `applyAmount = min(remaining, orderTotal − alreadyPaid)`. Each allocation writes a
@@ -284,7 +286,8 @@ Per order: `applyAmount = min(remaining, orderTotal − alreadyPaid)`. Each allo
 `whereUnpaid()` is a raw-SQL scope on `Order`:
 ```sql
 total > (SELECT COALESCE(SUM(amount - COALESCE(refunded_amount,0)),0)
-         FROM payments WHERE payments.order_id = orders.id)
+         FROM payments WHERE payments.order_id = orders.id
+                         AND payments.deleted_at IS NULL)
 ```
 
 **Two things worth noticing:**

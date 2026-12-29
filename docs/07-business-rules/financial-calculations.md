@@ -10,8 +10,8 @@ Prices and costs keep **4 decimals** (`unit_price`, product prices, `cost_price`
 
 | Number | Formula | Method |
 |---|---|---|
-| Customer balance | `Σ(ORDER_CHARGE + CREDIT_CONSUMED + REFUND) − Σ(PAYMENT + CREDIT_APPLY + REVERSAL)` | `getBalance` / batch `getBalancesForCustomers` |
-| Customer credit | `max(0, Σ CREDIT_APPLY − Σ CREDIT_CONSUMED)` | `getCreditBalance` |
+| Customer balance | `Σ(ORDER_CHARGE + CREDIT_CONSUMED + REFUND + CREDIT_PAYOUT + RECEIPT_REVERSAL) − Σ(PAYMENT + CREDIT_APPLY + REVERSAL)` | `getBalance` / batch `getBalancesForCustomers` |
+| Customer credit | `max(0, Σ CREDIT_APPLY of receipts not replaced − Σ(CREDIT_CONSUMED + CREDIT_PAYOUT))` | `getCreditBalance` |
 | Supplier balance | `Σ direction=debit − Σ direction=credit` (entity_type=supplier) | `getSupplierBalance` / batch `getBalancesForSuppliers` |
 
 Sign convention: **positive customer balance = customer owes the store**; negative = store owes the customer (available credit line). Positive supplier balance = tenant owes the supplier. All balances `round(…, 2)`.
@@ -26,7 +26,7 @@ Sign convention: **positive customer balance = customer owes the store**; negati
 | Payment net value | `amount − COALESCE(refunded_amount, 0)` | everywhere payments are summed |
 | Settled amount | `Σ net value` of ALL payments (incl. credit) | `Order::settledAmount()` |
 | Is settled | `settledAmount ≥ total` | `Order::isSettled()` |
-| Cash received | `Σ net value` where `is_auto_reversible = false` | `Order::cashReceived()` |
+| Cash received | `Σ net value` where `counts_as_cash = true` (not store credit, not a return offset) | `Order::cashReceived()` |
 | Order owed | `max(0, orders.total − alreadyPaid)` | `PaymentService` |
 | Unpaid order filter | `total > Σ net payments` (SQL subquery) | `Order::scopeWhereUnpaid` |
 
@@ -48,7 +48,7 @@ Sign convention: **positive customer balance = customer owes the store**; negati
 ## Costing
 
 Weighted average per PO line, base units, running per-product chain within a PO:
-`new_avg = (stock × current_cost + purchased_qty × line_price) / (stock + purchased_qty)`; zero-denominator fallback → `line_price`; stored `round(new_avg, 4)`. Purchase line totals and the PO total (what the supplier is owed) are rounded to piasters. Details + rejected alternatives: [ADR-008](../01-architecture/decisions/ADR-008-weighted-average-costing.md). **Profit** is therefore as-of-now (`price − cost_price`); historical per-order profit is not yet computable (cost isn't snapshotted on order items — known limitation).
+`new_avg = (stock × current_cost + purchased_qty × line_price) / (stock + purchased_qty)`; zero-denominator fallback → `line_price`; stored `round(new_avg, 4)`. Purchase line totals and the PO total (what the supplier is owed) are rounded to piasters. Details + rejected alternatives: [ADR-008](../01-architecture/decisions/ADR-008-weighted-average-costing.md). **Profit** doesn't use today's average: it uses the cost saved on the invoice line at the sale (see [Returns in reports](#returns-in-reports-customerreturnservicereporttotals)).
 
 ## Expenses & Net Profit (implementations: `ExpenseService`, `ReportController`)
 
