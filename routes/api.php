@@ -173,7 +173,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
 
     Route::get('/search', [SearchController::class, 'search']);
 
-    Route::get('/ai/insights', [AIController::class, 'insights'])->middleware('throttle:ai');
+    Route::get('/ai/insights', [AIController::class, 'insights'])->middleware(['can:view-reports', 'throttle:ai']);
     Route::post('/ai/chat', [AIController::class, 'chat'])->middleware('throttle:ai');
 });
 
