@@ -26,10 +26,10 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 | 9 | `PaymentController::index` unpaginated and un-Resourced | 🟠 | `PaymentController.php:18` |
 | 10 | Several other unpaginated full-table reads | 🟠 | multiple |
 | 11 | Balance type lists duplicated in two methods | 🟠 | `LedgerService.php:186,207` |
-| 12 | `SupplierPaymentService` has no locking | 🟠 | `SupplierPaymentService.php:17` |
+| 12 | ✅ Fixed — `SupplierPaymentService` had no locking | 🟠 | `SupplierPaymentService.php` |
 | 13 | Read paths bypass the service layer entirely | 🟠 | 4 controllers |
 | 14 | Refund validation implemented twice | 🟢 | `RefundCustomerRequest` / `LedgerService` |
-| 15 | Order-cancel guard implemented twice | 🟢 | `OrderObserver` / `OrderService` |
+| 15 | ✅ Gone — order-cancel guard implemented twice | 🟢 | `OrderObserver` / `OrderService` |
 | 16 | Price-tier `match` duplicated | 🟢 | `OrderService.php:121,434` |
 | 17 | Product stock guard duplicated | 🟢 | `ProductController` / `ProductObserver` |
 | 18 | Three error-extraction styles in one controller | 🟢 | `OrderController.php` |
@@ -335,14 +335,9 @@ prevent it.
 
 ### 12. `SupplierPaymentService` has no locking
 
-**File**: [`app/Services/SupplierPaymentService.php:17`](../app/Services/SupplierPaymentService.php)
-
-It does the same read-then-write pattern as `PaymentService` — sum what's owed, then write payments —
-with no `lockForUpdate()` anywhere on the purchase-order or payment reads. Two concurrent payments to
-the same supplier could both see the same "owed" figure and overpay.
-
-`reversePayment` **does** lock, and `test_concurrent_reversal_of_the_same_supplier_payment_is_rejected`
-covers it — so the concern was understood on that path and not applied to the payment path.
+**Status**: ✅ Fixed. Every payment, correction and cancel locks the supplier row first, then reads what
+is owed. `test_two_simultaneous_payments_of_one_purchase_cannot_overpay_it` in
+`tests/Concurrency/ConcurrencyTest.php` covers it.
 
 ---
 
@@ -381,10 +376,8 @@ cash…'`) while everything else in the codebase goes through `__('messages.…'
 
 ### 15. Order-cancel guard implemented twice
 
-`OrderObserver::deleting` and `OrderService::cancelOrder` both run the identical
-`cashOnly()->whereRaw('amount > COALESCE(refunded_amount, 0)')->exists()` check, with different
-message keys (`order_has_payments` vs `refund_before_cancel`). Defence in depth — the observer catches
-any delete path that skips the service — but the duplication is invisible until you change one.
+**Status**: ✅ Gone. The two no longer repeat a check: `cancelOrder` decides what is allowed, and
+`OrderObserver::deleting` only refuses a delete whose charge was not reversed.
 
 ### 16. Price-tier `match` duplicated
 
@@ -423,9 +416,8 @@ product column requires editing that method specifically or the field silently n
 
 ### 20. `LedgerEntry::TYPES` is stale dead code
 
-The const lists 8 types; the DB enum has 10 (`REFUND` and `SUPPLIER_PAYMENT_REVERSAL` were added by
-later migrations and never backported). It is referenced **nowhere** in `app/` or `tests/`. Either
-delete it or make it the single source and validate against it.
+The const lists 10 types; the DB enum has 19. It is referenced **nowhere** in `app/` or `tests/`, only in
+`LedgerFactory`. Either delete it or make it the single source and validate against it.
 
 ### 21. Dead `$otherPaymentsTotal`
 
@@ -481,7 +473,7 @@ was never fully built; since ADRs are immutable, they need superseding entries r
 |---|---|
 | `if ($x->tenant_id !== auth()->user()->tenant_id) return 403;` right after `$this->authorize(...)` | Deliberate defence in depth. `ExpenseController` calls it "belt-and-suspenders". |
 | `orders.total` stored despite older "never store the total" comments | ADR-004 supersedes that rule. |
-| Credit `Payment` rows hard-deleted on order cancel | They're bookkeeping artifacts; their ledger entries remain. |
+| Credit `Payment` rows stay after their order is cancelled | The ledger gives the credit back; the rows stay as history. |
 | Two ledger schemas (`type`-based and `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by. |
 | Arabic validation messages | The users are Arabic-speaking merchants. Do not translate. |
 | `manual_total`, price overrides, backdated `order_date` | Merchant escape hatches. Flexibility is the feature. Do not add validation that blocks them. |
@@ -512,7 +504,7 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
 7. #6 — route opening stock through `InventoryService`.
 8. #9, #10 — paginate the unbounded reads.
 9. #8 — decide what `unpaid_amount` means and make both places agree.
-10. #12 — add locking to `SupplierPaymentService`.
+10. ~~#12 — add locking to `SupplierPaymentService`.~~ ✅ Fixed.
 
 **Discuss before doing** (these need a decision, not a patch):
 - Product and warehouse deletion cascading away history ([DOMAIN_RULES.md](DOMAIN_RULES.md) §7) —

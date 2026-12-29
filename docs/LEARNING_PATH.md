@@ -275,7 +275,7 @@ your model is wrong — find where.
 
 **Exercise**: read the `lockForUpdate` comment in `applyFifo` (line 212) until you can explain
 REPEATABLE READ snapshot pinning without the comment. Then look at `SupplierPaymentService` and
-decide whether it has the same problem. (It does — [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #12.)
+find what it locks first, and why that is enough. (It once had no lock: [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #12.)
 
 ---
 

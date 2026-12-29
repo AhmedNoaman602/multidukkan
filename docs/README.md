@@ -76,7 +76,7 @@ every claim labelled Confirmed / Inferred / Unclear / Potential issue.
 | [06-domain/suppliers-and-purchase-orders.md](06-domain/suppliers-and-purchase-orders.md) | Suppliers, POs, supplier payments, costing | Backend devs, AI | Purchasing flow changes | Sessions touching purchasing |
 | [07-business-rules/financial-calculations.md](07-business-rules/financial-calculations.md) | Every money formula, with the one true source | Backend devs, AI | Any formula changes | **Every session touching money** |
 | [07-business-rules/order-lifecycle.md](07-business-rules/order-lifecycle.md) | Create → adjust → pay → cancel, step by step | Backend devs, AI | Order flow changes | Sessions touching orders |
-| [07-business-rules/returns.md](07-business-rules/returns.md) | Customer returns as shipped (value, debts first, cash/credit, freeze, staff switch); supplier returns and undo not implemented | Backend devs, AI | A returns PR ships behavior | Sessions touching returns, refunds or cancels |
+| [07-business-rules/returns.md](07-business-rules/returns.md) | Customer returns (value, debts first, cash/credit, freeze, staff switch) and supplier returns as shipped; undoing a return is not implemented | Backend devs, AI | A returns PR ships behavior | Sessions touching returns, refunds or cancels |
 | [07-business-rules/costing-and-inventory-rules.md](07-business-rules/costing-and-inventory-rules.md) | Weighted-average cost, unit conversion, stock rules | Backend devs, AI | Costing changes | Sessions touching POs/inventory |
 | [09-ai-collaboration/ai-collaboration-guide.md](09-ai-collaboration/ai-collaboration-guide.md) | **Read first if you are an AI.** Non-negotiables, known divergences, decision process | AI sessions | Every incident where AI made a bad change | **All AI sessions** |
 | [10-roadmap/roadmap.md](10-roadmap/roadmap.md) | Phases, what is deliberately NOT being built | Everyone | Each phase completion | Sessions asked to add features |
@@ -100,7 +100,7 @@ every claim labelled Confirmed / Inferred / Unclear / Potential issue.
 ---
 
 **Related documents**: everything above.
-**Future improvements**: add `06-domain/stock-transfers.md` when Phase 3 transfers land; generate an OpenAPI spec and link it from `api-conventions.md`; promote the timezone model and the defence-in-depth tenant model to ADRs (see [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) Part B).
+**Future improvements**: generate an OpenAPI spec and link it from `api-conventions.md`; promote the timezone model and the defence-in-depth tenant model to ADRs (see [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) Part B).
 **Open questions**: should frontend docs live here (monorepo-style) or in `multidukkan-frontend`? Current answer: deep conventions in the frontend repo, a backend-developer-facing orientation guide here ([FRONTEND_GUIDE.md](FRONTEND_GUIDE.md)).
 **Known doc/code divergences**: three documented in [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #25 — one stale line in the AI collaboration guide's divergence table, and two ADRs (005, 007) that describe an implementation that was never fully built. Fix the first; supersede the ADRs.
 **Last review checklist**: [ ] index matches actual files, [ ] no doc describes removed behavior, [ ] AI guide reflects latest incidents. Last reviewed: 2026-08-30 (Tier 0 added).

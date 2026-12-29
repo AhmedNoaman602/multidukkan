@@ -17,7 +17,7 @@ Edge case: a product with a secondary unit but `conversion_factor` null/0 falls 
 
 ## Rule 2 — Every stock mutation writes a transaction row
 
-State (`inventory.quantity`) and history (`inventory_transactions`) move together, via `InventoryService` only. Mapping and the PO `RETURN`/`SALE` type quirk: see [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md).
+State (`inventory.quantity`) and history (`inventory_transactions`) move together, via `InventoryService` only. Which event writes which type: see [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md).
 
 ## Rule 3 — Stock movements per business event
 
@@ -28,7 +28,7 @@ State (`inventory.quantity`) and history (`inventory_transactions`) move togethe
 | Order item qty decreased | restore the delta | |
 | Order cancelled | restore every warehoused line | secondary converted to base via the item's product |
 | PO created | receive (increment) per warehoused line | |
-| PO cancelled | deduct what was received | can drive stock to firstOrFail-guarded rows but NOT below zero checks — deduct has no floor check; cancelling a PO after the goods sold can go negative. Known edge |
+| PO cancelled | deduct what was received | refused when the received stock is no longer there, so it can't go below zero |
 | Manual adjust | in/out with floor check on out | requires direction + optional secondary unit |
 
 ## Rule 4 — Weighted-average cost (full spec)
@@ -55,13 +55,13 @@ Consequences to remember:
 
 `unit_profit = sale unit_price − product.cost_price` (as-of-now cost). Reports computing margin must state this caveat until cost is snapshotted on order items at sale time (planned improvement — would make historical profit exact).
 
-## Concurrency posture (accepted risks at current volume)
+## Two requests at the same time
 
-- `checkStock` → `deductStock` has no row lock: simultaneous last-unit sales can oversell. Fix-when-needed: `lockForUpdate()` on the inventory row inside the order transaction.
-- Invoice-number generation has a read-then-insert race under concurrent order creation (plus the 999/year parsing defect). Fix together when addressed.
+- **Stock:** a sale locks the shelf and storage rows before it checks them, so two sales of the last piece can't both go through ([Inventory](../06-domain/inventory-and-warehouses.md#invariants)).
+- **Invoice numbers:** two orders can pick the same next number. The unique index refuses the second one, and the service tries again with a new number.
 
 ---
 **Related documents**: [ADR-008](../01-architecture/decisions/ADR-008-weighted-average-costing.md), [Inventory & Warehouses](../06-domain/inventory-and-warehouses.md), [Suppliers & POs](../06-domain/suppliers-and-purchase-orders.md).
-**Future improvements**: `UnitConverter` extraction; cost snapshot on order items; floor check on PO-cancel deduction.
+**Future improvements**: `UnitConverter` extraction; cost snapshot on order items.
 **Open questions**: per-warehouse costing — no requirement yet, revisit only if warehouses get different acquisition costs systematically.
 **Last review checklist**: [ ] conversion sites still exactly three, [ ] cost spec matches `PurchaseOrderService`. Last reviewed: 2026-07-08.

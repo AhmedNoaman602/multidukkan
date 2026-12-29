@@ -51,9 +51,8 @@ static::addGlobalScope('tenant', … where('tenant_id', auth()->user()?->tenant_
 static::creating(fn ($m) => $m->tenant_id ??= auth()->user()?->tenant_id);
 ```
 
-**Applied to** (15 models): Order, Product, Customer, Supplier, SupplierPayment, Payment,
-LedgerEntry, Inventory, InventoryTransaction, Warehouse, Store, PurchaseOrder, Expense, Unit,
-AuditLog.
+**Applied to** every model with a `tenant_id` except `User`. To see the list: search `app/Models` for
+`ScopedToTenant`.
 
 **Critical caveat**: `currentTenantId()` returns `auth()->user()?->tenant_id`. **With no
 authenticated user, the scope silently does nothing.** That is why seeders, migrations and console
@@ -134,7 +133,7 @@ undone and replaced through its receipt
 cancelled.
 
 **Every correction appends.** Corrections are new rows: `REVERSAL`, `RECEIPT_REVERSAL`, `REFUND`,
-`CREDIT_APPLY`, `SUPPLIER_PAYMENT_REVERSAL`, `PURCHASE_REVERSAL`.
+`CREDIT_APPLY`, `SUPPLIER_PAYMENT_REVERSAL`, `SUPPLIER_RECEIPT_REVERSAL`, `PURCHASE_REVERSAL`.
 
 ⚠️ Enforcement is by convention only. There is no DB trigger, no model `updating` guard, nothing
 stopping `LedgerEntry::where(...)->delete()`. The test
@@ -154,11 +153,13 @@ does not prove the invariant at the model layer.
 | `PURCHASE_CHARGE` | supplier debit | `PurchaseOrderService::createPurchaseOrder` |
 | `PURCHASE_REVERSAL` | supplier credit | `PurchaseOrderService::cancelPurchaseOrder` |
 | `SUPPLIER_PAYMENT` | supplier credit | `SupplierPaymentService` |
-| `SUPPLIER_PAYMENT_REVERSAL` | supplier debit | `SupplierPaymentService::reversePayment` |
+| `SUPPLIER_PAYMENT_REVERSAL` | supplier debit | `SupplierPaymentService::cancelReceipt` |
 
-⚠️ **`LedgerEntry::TYPES` is stale dead code.** The const lists 8 types, missing `REFUND` and
-`SUPPLIER_PAYMENT_REVERSAL`. It is referenced nowhere in `app/` or `tests/`. The DB enum (widened by
-two later migrations) is the real list.
+These are the main ones. The full list, with credit, returns and corrections, is in
+[ledger.md](06-domain/ledger.md#supplier-entries).
+
+⚠️ **`LedgerEntry::TYPES` is not the full list.** Only a test factory reads it. The DB enum, widened
+by later migrations, is the real one.
 
 ### Two schemas in one table
 
@@ -298,10 +299,10 @@ total > (SELECT COALESCE(SUM(amount - COALESCE(refunded_amount,0)),0)
 
 ### Supplier payments follow the same policy, different code
 
-`SupplierPaymentService::processSupplierPayment` — direct-to-PO if `purchase_order_id` is given,
-otherwise FIFO across `PurchaseOrder::whereUnpaid()` oldest first. It caps the payment at what's
-owed and rejects overpayment outright (no supplier credit concept). ⚠️ It uses **no
-`lockForUpdate`**, unlike the customer side.
+`SupplierPaymentService::processSupplierPayment` — the purchase named in `purchase_order_id` first,
+then the other unpaid ones, oldest `created_at` first. What is left stays as our credit with the
+supplier. The supplier row is locked first, so two payments can't both pay the same purchase.
+Correcting and cancelling: [Suppliers](06-domain/suppliers-and-purchase-orders.md#supplier-payments).
 
 ---
 
@@ -389,18 +390,19 @@ what happened. Deletion is the one operation that can destroy that.
 
 | Entity | Hard or soft? | Deletion guarded by | What must never disappear |
 |---|---|---|---|
-| **Order** | Soft (`deleted_at`) | `OrderObserver::deleting` + `cancelOrder`: blocked while unrefunded cash payments exist | Ledger entries (`ORDER_CHARGE`, `REVERSAL`), inventory movements |
-| **Purchase order** | Soft | `PurchaseOrderObserver::deleting`: blocked if any supplier payment exists | `PURCHASE_CHARGE`/`PURCHASE_REVERSAL`, stock movements |
+| **Order** | Soft (`deleted_at`) | Only through `cancelOrder`: `OrderObserver::deleting` refuses while the charge is not reversed. Blocked after a return | Ledger entries (`ORDER_CHARGE`, `REVERSAL`), inventory movements |
+| **Purchase order** | Soft | `PurchaseOrderObserver::deleting`: blocked while a payment is still on it. `cancelPurchaseOrder` also refuses after a return, or when the received stock is gone | `PURCHASE_CHARGE`/`PURCHASE_REVERSAL`, stock movements |
 | **Customer** | Soft | `CustomerObserver::deleting`: blocked if any order (incl. trashed), any payment, or non-zero balance | Their entire ledger |
-| **Supplier** | Soft | `SupplierObserver::deleting`: blocked if any PO (incl. trashed) | Supplier ledger |
+| **Supplier** | Soft | `SupplierObserver::deleting`: blocked if any PO (incl. trashed), payment or ledger entry | Supplier ledger |
 | **Expense** | Soft | none | — |
 | **Purchase order item** | Soft | — | — |
 | **Store** | **Hard** | `StoreObserver::deleting`: blocked if it's the last store, has warehouses, or has unpaid orders | ⚠️ see below |
 | **Product** | **Hard** | `ProductObserver::deleting`: blocked if it has order items, PO items (incl. trashed), or stock > 0 | ⚠️ see below |
 | **Warehouse** | **Hard** | `WarehouseController::destroy`: blocked if `quantity > 0` | ⚠️ see below |
 | **User** | **Hard** | `UserController::destroy`: can't delete self; role rules | Orders keep `created_by` via `nullOnDelete`; expenses keep `created_by_name` snapshot |
-| **Payment** | Hard, narrow | Only credit payments, only inside `cancelOrder`, only after their ledger effect is reversed | Their ledger entries remain |
-| **Supplier payment** | Hard | Only via `reversePayment`, after posting `SUPPLIER_PAYMENT_REVERSAL` | The two ledger entries remain |
+| **Payment** | Soft | Only by correcting its receipt. Cancelling an order leaves its payment rows in place | Its ledger entries |
+| **Supplier payment** | Soft | Only by correcting or cancelling its receipt, or giving credit back when its purchase is cancelled; each posts a reversal | The payment's entry and its reversal |
+| **Supplier receipt** | Soft, only when corrected | `SupplierPaymentService::editReceipt`. A cancelled receipt is not deleted | The money handed over, and what replaced it |
 | **Ledger entry** | **Never** | — | Everything |
 | **Inventory transaction** | **Never** (by application code) | — | Everything |
 | **Audit log** | **Never** | — | Everything |

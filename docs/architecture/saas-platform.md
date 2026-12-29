@@ -34,7 +34,7 @@ These are three different "customers." Conflating the first and third is the sin
 
 - One product, one Laravel API, one React SPA (see [public-websites doc §1](./public-websites.md)).
 - Multi-tenancy is **row-level**: every business-owned table has `tenant_id`; a `tenants` table holds `id` + `name` + timestamps only (`0001_01_01_000000_create_tenants_table.php`). No billing, no plan, no status, no domain on it.
-- Isolation is layered: the `ScopedToTenant` global scope on 15 models, plus policies checking `tenant_id`, controllers re-checking, and FormRequests using `BelongsToTenant`. The global scope was added in commit `7a329b9` in response to finding H-01 in `docs/security/SECURITY-AUDIT.md`; it no-ops without an authenticated user, which is why the per-controller layers remain.
+- Isolation is layered: the `ScopedToTenant` global scope, plus policies checking `tenant_id`, controllers re-checking, and FormRequests using `BelongsToTenant`. The global scope was added in commit `7a329b9` in response to finding H-01 in `docs/security/SECURITY-AUDIT.md`; it no-ops without an authenticated user, which is why the per-controller layers remain.
 - A tenant + `tenant_admin` user + a walk-in customer are provisioned in `AuthController::register`, inside a `DB::transaction`. No billing is involved.
 - Auth is Sanctum bearer tokens (`ADR-001`), roles are a string column (`ADR-002`).
 

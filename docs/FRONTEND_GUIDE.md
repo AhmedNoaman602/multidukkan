@@ -318,7 +318,8 @@ hours of every Cairo morning.
 | `RefundModal` | `POST /customers/{id}/refund` | Chooses between payment-target and order-level refund |
 | `AddItemModal` | `POST /orders/{id}/items` | Subject to `ensureOrderIsEditable` |
 | `ExpenseModal` | `POST`/`PATCH /expenses` | |
-| `ReverseSupplierPaymentModal` | `DELETE /supplier-payments/{id}` | Full void, no partial |
+| `EditReceiptModal` | `PATCH /receipts/{receipt}` or `PATCH /supplier-receipts/{supplierReceipt}` | Corrects a customer or a supplier payment; `components/receipts/kinds.js` holds what differs |
+| `CancelSupplierPaymentModal` | `DELETE /supplier-receipts/{supplierReceipt}` | The whole payment, no partial. Suppliers only |
 | `AuditLogDrawer` | `GET /audit-log/inventory-batches/{batchId}` | Expands a batched activity row |
 
 **Search inputs** — `ProductSearchInput`, `CustomerSearchInput`, `SupplierSearchInput`,

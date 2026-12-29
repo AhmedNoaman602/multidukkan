@@ -409,10 +409,13 @@ received. Cancel the order instead.
 
 **Read first**: [DEVELOPER_GUIDE §5.5](DEVELOPER_GUIDE.md)
 
-### 8a. Blocked by unrefunded cash
+### 8a. Cancel a paid order
 
-- [ ] Order with a cash payment on it → try to cancel → **blocked**, message says refund first
-- [ ] Refund the payment fully → cancel now succeeds
+- [ ] Order with a cash payment on it → cancel → it asks for cash back or customer credit
+- [ ] Choose **cash** → a `REVERSAL` and a `REFUND`, the balance is what it was before the order
+- [ ] Choose **credit** on another one → no `REFUND`, the customer now has that amount as credit
+- [ ] A customer with another unpaid order → credit is not allowed
+- [ ] A walk-in order → cash only
 
 ### 8b. Clean cancel
 
@@ -447,10 +450,10 @@ SELECT id, type, amount, description FROM ledger_entries WHERE customer_id = <id
 
 - [ ] Balance = `−100` → the customer has their credit back ✅
 - [ ] **No `REVERSAL` row** — because `total − creditPaymentsTotal = 0`
-- [ ] The credit `payments` row is **gone** (hard-deleted), but entry #3 remains
+- [ ] The credit `payments` row is **still there**, and so is entry #3
 
-That last point looks wrong and is deliberate: credit payment rows are bookkeeping artifacts; the
-ledger entries are what balances depend on.
+That last point is deliberate: the row stays as history of the cancelled order; the ledger entries are
+what balances depend on.
 
 ---
 
@@ -495,12 +498,17 @@ permanently influences the average. Confirmed behaviour — flagged in
 
 - [ ] Three unpaid POs for one supplier. Pay an amount covering 1.5 of them, **without** naming a PO
 - [ ] Confirm FIFO by `created_at`, oldest first
-- [ ] Try to pay **more** than the supplier is owed → rejected (no supplier credit concept exists)
-- [ ] Pay a specific PO by naming it → capped at what that PO owes
-- [ ] Reverse a payment → `SUPPLIER_PAYMENT_REVERSAL` posted, payment row **hard-deleted**, both
-      ledger entries remain
-- [ ] Try to reverse the same payment twice → rejected
-- [ ] Try to cancel a PO that still has a payment → blocked; reverse the payment first, then it works
+- [ ] Pay **more** than the supplier is owed → the rest stays as credit, and the balance goes below zero
+- [ ] Create a new PO for that supplier → the credit pays part of it by itself
+- [ ] Pay a specific PO by naming it → that PO first, then the oldest unpaid ones
+- [ ] Correct a payment from 500 to 300 → one row with the edited label, `SUPPLIER_RECEIPT_REVERSAL` 500
+      and the new entries in the ledger, balance up by 200
+- [ ] Cancel a payment → the whole payment is taken back, its row stays marked as cancelled, one
+      `SUPPLIER_PAYMENT_REVERSAL` for each PO it paid (and one for its credit)
+- [ ] Try to cancel a payment whose credit already paid another PO → refused
+- [ ] Try to cancel a PO that still has a payment → blocked; cancel the payment first, then it works
+- [ ] Save a supplier sheet with two suppliers, then cancel one of its payments → the line stays,
+      the sheet's total drops
 
 ```sql
 SELECT type, direction, amount FROM ledger_entries

@@ -15,7 +15,7 @@
 2. **Never write `orders.total` directly** after creation — only via `LedgerService::adjustOrderCharge`. Never store an order *status*. ([ADR-004](../01-architecture/decisions/ADR-004-stored-order-total.md))
 3. **Never `update()`/`delete()` a `LedgerEntry`.** Corrections append (`REVERSAL`, `REFUND`, `CREDIT_APPLY`, `RECEIPT_REVERSAL`); a wrong payment is replaced through its receipt. ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md))
 4. **Never mutate `inventory.quantity`** outside `InventoryService`; every mutation logs an `inventory_transactions` row. Base units only.
-5. **Scope `tenant_id` explicitly anyway.** The `ScopedToTenant` global scope (15 models) filters reads and stamps writes, but it resolves the tenant from `auth()->user()` and **no-ops when nobody is authenticated** — console commands, queued jobs and seeders get no protection from it. `User` does not use the trait at all. Treat the scope as a safety net, not the plan: foreign IDs in input → `BelongsToTenant` rule; loads in services → re-verify and fail loudly.
+5. **Scope `tenant_id` explicitly anyway.** The `ScopedToTenant` global scope filters reads and stamps writes, but it resolves the tenant from `auth()->user()` and **no-ops when nobody is authenticated** — console commands, queued jobs and seeders get no protection from it. `User` does not use the trait at all. Treat the scope as a safety net, not the plan: foreign IDs in input → `BelongsToTenant` rule; loads in services → re-verify and fail loudly.
 6. **`DB::transaction` around anything touching ≥2 of** {orders, payments, ledger_entries, inventory}.
 7. **Controllers thin, services fat**: validation in FormRequests (`$request->validated()` only), business logic in `app/Services/`, output through API Resources, type-hinted service signatures.
 8. **Snapshots are sacred**: invoices render from `product_name`/`unit_price`/`customer_name_snapshot` on the line items — never re-join live product/customer data for historical display.
@@ -26,17 +26,16 @@
 |---|---|---|
 | `orders.total` stored despite old "never store total" comments/docs | Performance + `manual_total` ([ADR-004](../01-architecture/decisions/ADR-004-stored-order-total.md)) | Revert to derived totals |
 | Statement and credit total skip some ledger entries (`receiptReplaced()`) | A corrected payment's old entries and their reversal are kept but hidden ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) | Remove the filter, or list entries without it |
-| Credit `Payment` rows hard-deleted on order cancel | They're bookkeeping artifacts; their ledger entries remain | "Fix" to soft delete |
-| PO stock receipts logged as `RETURN` type | Known quirk, disambiguated by `reference_type` | Rename types in place (breaks history) — needs a migration decision |
+| Credit `Payment` rows stay after their order is cancelled | The ledger gives the credit back; the rows stay as history | Delete them, or count them without checking the order |
+| A cancelled supplier payment's receipt is not deleted | Only a corrected receipt is soft-deleted; a cancelled one must still show ([Suppliers](../06-domain/suppliers-and-purchase-orders.md#supplier-payments)) | Soft-delete it too |
+| Old purchase stock rows logged as `RETURN` / `SALE` | Written before `PURCHASE_IN` / `PURCHASE_OUT` existed; `reference_type` tells them apart | Rewrite old rows |
 | Two ledger schemas (customer `type`-based, supplier `direction`-based) in one table | Generational; unification is a planned migration, not a drive-by | Mix idioms or "harmonize" casually |
 | Arabic validation messages | Users are Arabic-speaking merchants | Translate to English |
 | `manual_total`, price overrides, backdated `order_date` | Merchant escape hatches — flexibility is a feature | Add validation that blocks them |
 
 ## Known open defects (fix only when asked; don't be surprised by them)
 
-- Invoice numbers collide after 999/year (substr(-3) parsing) — both `OrderService` and `PurchaseOrderService`.
-- `adjustItem` not transaction-wrapped.
-- Stale `BUG:` comment in `PurchaseOrderService` describing already-fixed cost averaging.
+None recorded here. The three that were listed (invoice numbers after 999, `adjustItem`, the stale `BUG:` comment) are gone from the code.
 
 ## How to modify code here
 

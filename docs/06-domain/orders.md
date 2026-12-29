@@ -6,7 +6,7 @@ An order is a **sale event**: an immutable-ish snapshot of what was sold, to who
 
 | Column | Meaning | Rules |
 |---|---|---|
-| `invoice_number` | `YYYY-NNN` per tenant/year | Generated in `OrderService::generateInvoiceNumber` (includes trashed orders in the max-lookup). Known 999/year collision defect — see [domain README](README.md#cross-cutting-schema-notes) |
+| `invoice_number` | `YYYY-NNN` per tenant/year | Generated in `OrderService::generateInvoiceNumber` (counts cancelled orders too, so a number is never used twice) |
 | `customer_name_snapshot` | Name at sale time | Survives customer edits/deletes |
 | `discount` | Order-level absolute discount | Clamped to `[0, items_total]`. Always `0` while `manual_total` is set |
 | `manual_total` | Owner's override of the charge, nullable | `null` = no override. Mutually exclusive with `discount`: setting it zeroes the discount; a later discount or any item edit clears it back to `null` |
@@ -31,10 +31,10 @@ An order is a **sale event**: an immutable-ish snapshot of what was sold, to who
 | Update header | `PATCH /orders/{o}` | `manual_total` → discount 0 + `adjustOrderCharge(manual_total)`; discount change → clear `manual_total`, recompute + `adjustOrderCharge` | none |
 | Adjust item | `PATCH /orders/{o}/items/{i}` | Clear `manual_total`, recompute + `adjustOrderCharge` | Increase: `fulfill` at the line's location / decrease: restore there |
 | Add item | `POST /orders/{o}/items` | Clear `manual_total`, recompute + `adjustOrderCharge` | `fulfill` at the shelf |
-| Cancel | `DELETE /orders/{o}` | Blocked if unrefunded cash payments; restores credit; `REVERSAL` for cash portion | Restore every line to its recorded location; replenishments stay |
+| Cancel | `POST /orders/{order}/cancel` | Restores credit; `REVERSAL` for the rest. If something was paid, the user chooses cash back or customer credit ([rules](../07-business-rules/order-lifecycle.md#cancellation-cancelorder--soft-delete--full-unwind)) | Restore every line to its recorded location; replenishments stay |
 
 ---
 **Related documents**: [Order Lifecycle](../07-business-rules/order-lifecycle.md), [Payments & Credit](payments-and-credit.md), [Ledger](ledger.md).
-**Future improvements**: fix invoice-number collision; consider `manual_total` audit trail (who overrode, from what).
+**Future improvements**: consider `manual_total` audit trail (who overrode, from what).
 **Open questions**: `adjustItem` runs outside `DB::transaction` while `addItem` is wrapped — inconsistency worth fixing next time the file is touched.
 **Last review checklist**: [ ] mutation table matches `OrderService` + routes, [ ] status helpers unchanged. Last reviewed: 2026-07-08.

@@ -51,7 +51,10 @@ erDiagram
     PURCHASE_ORDER ||--o{ PURCHASE_ORDER_ITEM : contains
     PRODUCT ||--o{ PURCHASE_ORDER_ITEM : "bought as"
     PURCHASE_ORDER ||--o{ SUPPLIER_PAYMENT : "paid by"
-    SUPPLIER ||--o{ SUPPLIER_PAYMENT : receives
+    SUPPLIER ||--o{ SUPPLIER_RECEIPT : "is handed"
+    SUPPLIER_RECEIPT ||--o{ SUPPLIER_PAYMENT : "split into"
+    SUPPLIER_SHEET ||--o{ SUPPLIER_SHEET_LINE : contains
+    SUPPLIER_RECEIPT ||--o| SUPPLIER_SHEET_LINE : "typed on"
     SUPPLIER ||--o{ SUPPLIER_PRODUCT : supplies
     PRODUCT ||--o{ SUPPLIER_PRODUCT : "supplied by"
 
@@ -161,7 +164,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Indexes** | `(tenant_id, invoice_number)` UNIQUE, `(tenant_id, created_at)`, `(tenant_id, customer_id)` |
 | **Lifecycle** | Mutable (narrowly) · **Soft deleted** — cancellation *is* soft delete |
 | **Stored vs calculated** | `total` **stored** (ADR-004), written only by `OrderService::createOrder` and `LedgerService::adjustOrderCharge`. **Status is never stored** — derived in `OrderResource`. |
-| **Deletion** | `OrderObserver::deleting` blocks while unrefunded cash payments exist. |
+| **Deletion** | `OrderObserver::deleting` refuses while the charge is not reversed, so only `cancelOrder` can do it. |
 | **Why two date columns** | `order_date` is what the merchant writes on the invoice and can backdate. `created_at` is when the row was actually inserted, so an order and its ledger entry always agree about when the system saw it. |
 
 ---
@@ -191,7 +194,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **FKs** | `order_id` CASCADE, `customer_id` CASCADE |
 | **Columns** | `amount` DECIMAL(10,2), `refunded_amount` DECIMAL(10,2) default 0, `method` ENUM(`cash`,`bank_transfer`,`instapay`,`vodafone_cash`,`orange_cash`,`check`,`credit`), `is_auto_reversible` BOOL, `paid_at` DATETIME, `payment_reference?` |
 | **Lifecycle** | `refunded_amount` is incremented; `amount` and `method` never change. A wrong payment is replaced through its receipt ([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) |
-| **Deletion** | Hard in one place: `cancelOrder` deletes the *credit* payment rows after reversing their ledger effect. A replaced cash payment is soft-deleted, never removed. |
+| **Deletion** | **Soft**, and only when its receipt is corrected. Cancelling an order leaves its payment rows in place. |
 | **The two flags that matter** | `is_auto_reversible = true` marks a **store-credit** payment: it settles debt but moved no cash, so it is excluded from refunds, from `cashReceived()`, and from the payments list endpoint. `refunded_amount` is the running counter every refundability check reads. |
 | **Scopes** | `cashOnly()` = `is_auto_reversible = false` · `creditOnly()` = true |
 | ⚠️ | No index on `order_id` beyond the FK's implicit one, and no `(tenant_id, paid_at)` index despite the dashboard filtering on `paid_at`. 🔍 |
@@ -211,7 +214,8 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Indexes** | `(tenant_id, customer_id)`, `(tenant_id, created_at)` |
 | **Lifecycle** | **Append-only** ([ADR-012](01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)) |
 | **Deletion** | **Never** by application code |
-| **`type` enum (DB)** | `ORDER_CHARGE`, `PAYMENT`, `CREDIT_APPLY`, `CREDIT_CONSUMED`, `REVERSAL`, `PURCHASE_CHARGE`, `PURCHASE_REVERSAL`, `SUPPLIER_PAYMENT`, `REFUND`, `SUPPLIER_PAYMENT_REVERSAL` |
+| **Receipt columns** | `receipt_id?` → `customer_receipts`, `supplier_receipt_id?` → `supplier_receipts`, both RESTRICT |
+| **`type` enum (DB)** | 19 values. Each one with its side and meaning: [ledger.md](06-domain/ledger.md#customer-entries) |
 
 ⚠️ **Three inconsistencies to know about, all Confirmed:**
 
@@ -272,7 +276,7 @@ but is an accident of how the column was added rather than a decision. 🔍
 | **Columns** | `quantity` INTEGER (always positive — direction is in `type`), `type` (string), `reference_type?`, `reference_id?`, `notes?` (500), `batch_id?` (UUID, **indexed**) |
 | **Timestamps** | `datetimes(6)` |
 | **Lifecycle** | **Append-only** |
-| **`type` values** | `SALE`, `RETURN`, `PURCHASE_IN`, `PURCHASE_OUT`, `ADJUSTMENT_IN`, `ADJUSTMENT_OUT`, and unused `TRANSFER_IN`/`TRANSFER_OUT` |
+| **`type` values** | `SALE`, `RETURN`, `PURCHASE_IN`, `PURCHASE_OUT`, `ADJUSTMENT_IN`, `ADJUSTMENT_OUT`, `TRANSFER_IN`, `TRANSFER_OUT`, `CUSTOMER_RETURN` |
 | **`batch_id`** | Groups the per-line rows from one business action so the activity feed shows one event. Set by order create/cancel, PO create/cancel, and the product stocks editor. |
 | **Deletion** | Never by application code — **but both product and warehouse CASCADE onto it.** This is the single biggest data-loss risk in the schema. |
 
@@ -286,7 +290,7 @@ but is an accident of how the column was added rather than a decision. 🔍
 | **PK** | `id` · **Tenant** `tenant_id` CASCADE |
 | **Columns** | `code?` (`S-001`, generated), `name`, `phone?`, `email?`, `address?`, `area?`, `notes?` |
 | **Lifecycle** | Mutable · **Soft deleted** |
-| **Deletion** | `SupplierObserver::deleting` blocks if any purchase order exists, **including trashed ones** — a cancelled PO is still history. |
+| **Deletion** | `SupplierObserver::deleting` blocks if any purchase order exists, **including trashed ones** (a cancelled PO is still history), or any payment or ledger entry. |
 
 ---
 
@@ -315,9 +319,9 @@ but is an accident of how the column was added rather than a decision. 🔍
 | **Money** | `total` DECIMAL(10,2) — note: **narrower than `orders.total`** (12,2) |
 | **Snapshot** | `supplier_name_snapshot` |
 | **Lifecycle** | Barely mutable (`notes` only) · **Soft deleted** — cancellation is soft delete |
-| **Deletion** | `PurchaseOrderObserver::deleting` blocks if any supplier payment exists |
-| ⚠️ **No business date** | Unlike `orders`, there is no `order_date`. Filtering and reports use `created_at`, so a PO cannot be backdated. |
-| **Scope** | `whereUnpaid()` — `total > SUM(supplier_payments.amount)`. No refund concept, so it's a plain sum. |
+| **Deletion** | `PurchaseOrderObserver::deleting` blocks while a payment is still on it |
+| **Business date** | `order_date` DATE, the supplier invoice's date; the list filters by it. Payments still go to the oldest `created_at` first. |
+| **Scope** | `whereUnpaid()` — `total > SUM(supplier_payments.amount)`, without soft-deleted payments. |
 
 ---
 
@@ -340,13 +344,40 @@ but is an accident of how the column was added rather than a decision. 🔍
 
 | | |
 |---|---|
-| **Purpose** | Money paid to a supplier. |
+| **Purpose** | One piece of a payment to a supplier: what went to one purchase, or what stayed as credit (`purchase_order_id` null). |
 | **PK** | `id` · **Tenant** `tenant_id` CASCADE |
-| **FKs** | `purchase_order_id?` (nullable) CASCADE, `supplier_id` CASCADE |
-| **Columns** | `amount` DECIMAL(10,2), `method` (plain string, **not** an enum), `paid_at` DATETIME |
-| **Lifecycle** | Immutable in practice — no edit endpoint |
-| **Deletion** | Hard, via `reversePayment` only, and only after posting `SUPPLIER_PAYMENT_REVERSAL`. Both ledger entries survive. |
-| **vs `payments`** | No `refunded_amount`, no `is_auto_reversible`, no partial-refund concept. Reversal is all-or-nothing. |
+| **FKs** | `purchase_order_id?` CASCADE, `supplier_id` CASCADE, `supplier_receipt_id?` RESTRICT, `supplier_return_id?` RESTRICT |
+| **Columns** | `amount` DECIMAL(10,2), `method` (plain string, **not** an enum; `credit` and `return_offset` mean no money was handed over), `paid_at` DATETIME |
+| **Lifecycle** | Never edited. Correcting the payment writes new rows |
+| **Deletion** | **Soft**, by correcting or cancelling the receipt, or giving credit back when its purchase is cancelled. A reversal is posted each time. |
+| **vs `payments`** | No `refunded_amount`, no `is_auto_reversible`, no partial refund. A cancel takes back the whole receipt. |
+
+---
+
+### `supplier_receipts`
+
+| | |
+|---|---|
+| **Purpose** | The full amount handed to a supplier once. Its `supplier_payments` always add up to it. |
+| **PK** | `id` · **Tenant** `tenant_id` CASCADE |
+| **FKs** | `supplier_id`, `user_id`, `replaces_receipt_id?`, all RESTRICT |
+| **Columns** | `amount` DECIMAL(10,2), `method`, `paid_at` DATETIME, `source` (`balance`, `purchase`, `sheet`) |
+| **Indexes** | UNIQUE `replaces_receipt_id` (a receipt is replaced once), `(tenant_id, supplier_id, paid_at)` |
+| **Deletion** | **Soft, only when corrected.** A cancelled receipt stays; its payments are the soft-deleted part. |
+
+---
+
+### `supplier_sheets` and `supplier_sheet_lines`
+
+| | |
+|---|---|
+| **Purpose** | Many suppliers' payments saved together. A line only points to its receipt. |
+| **`supplier_sheets`** | `user_id` RESTRICT, `sheet_date` DATE, `total` DECIMAL(14,2) |
+| **`supplier_sheet_lines`** | `supplier_sheet_id` RESTRICT, `position`, `supplier_receipt_id` RESTRICT, UNIQUE |
+| **Lifecycle** | `total` and a line's receipt change only when a payment is corrected or cancelled |
+| **Deletion** | Never by application code |
+
+How they work together: [Suppliers](06-domain/suppliers-and-purchase-orders.md#supplier-payments).
 
 ---
 

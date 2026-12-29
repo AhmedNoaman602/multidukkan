@@ -183,7 +183,8 @@ This is where the system actually lives. Eight services:
 | `PaymentService` | Direct payment, auto-payment, FIFO distribution | `PaymentController` | `LedgerService` |
 | `InventoryService` | Every mutation of `inventory.quantity` + its transaction log | `OrderService`, `PurchaseOrderService`, `ProductController`, `InventoryController` | nothing (leaf) |
 | `PurchaseOrderService` | PO lifecycle + weighted-average costing | `PurchaseOrderController` | `InventoryService`, `LedgerService` |
-| `SupplierPaymentService` | Paying suppliers, reversing those payments | `SupplierPaymentController` | `LedgerService` |
+| `SupplierPaymentService` | Paying suppliers, correcting and cancelling a payment, supplier credit | `SupplierPaymentController`, `SupplierReceiptController`, `SupplierSheetService`, `PurchaseOrderService` | `LedgerService`, `IdempotencyService` |
+| `SupplierSheetService` | Many suppliers' payments saved as one sheet | `SupplierSheetController` | `SupplierPaymentService`, `IdempotencyService` |
 | `ProductService` | Product creation + opening stock | `ProductController` | nothing |
 | `ExpenseService` | Expense CRUD + period totals for reports | `ExpenseController`, `ReportController` | nothing |
 
@@ -411,7 +412,8 @@ A balance is always `getBalance()`, never `total − payments`.
   `supplier_payments`.
 - **Effects of creating one**: PO + items written, stock **received** (`PURCHASE_IN`), product
   `cost_price` re-averaged, `supplier_products` pivot updated, `PURCHASE_CHARGE` ledger entry posted.
-- **No `pay_immediately`** — supplier payments are always a separate call.
+- **No `pay_immediately`** — paying the supplier is always a separate call. Only credit we already have
+  with the supplier is used on the new purchase by itself.
 
 ### Expenses
 
@@ -584,12 +586,16 @@ influence on the average cost. This is Confirmed behaviour, not documented anywh
 may not be intentional.
 
 **Paying a supplier** (`POST /supplier-payments`, `SupplierPaymentService`):
-- With `purchase_order_id` → pay that PO directly, capped at what it still owes.
-- Without → FIFO across the supplier's unpaid POs, oldest `created_at` first, capped at total owed.
-- Each allocation writes a `SupplierPayment` row + a `SUPPLIER_PAYMENT` ledger entry (direction
-  credit).
-- Reversing (`DELETE /supplier-payments/{id}`) posts `SUPPLIER_PAYMENT_REVERSAL` (debit) then
-  **hard-deletes** the payment row. The ledger keeps both entries, so history is intact.
+- The money handed over is one `SupplierReceipt`. It is split into `SupplierPayment` rows, each with a
+  `SUPPLIER_PAYMENT` ledger entry (direction credit).
+- With `purchase_order_id` → that PO first, then the others. Without → oldest `created_at` first. What
+  is left stays as our credit with the supplier.
+- Correcting (`PATCH /supplier-receipts/{supplierReceipt}`) replaces the receipt. Cancelling
+  (`DELETE /supplier-receipts/{supplierReceipt}`) takes back the whole payment. Both soft-delete the
+  payment rows and post a reversal.
+
+Full rules and an example:
+[Suppliers](06-domain/suppliers-and-purchase-orders.md#supplier-payments).
 
 ### 5.4 Payments
 
@@ -658,20 +664,21 @@ A wrong payment is undone and replaced as a whole, never edited in place. The ru
 
 ### 5.5 Cancelling an order
 
-`DELETE /orders/{order}` → `OrderService::cancelOrder`, inside a transaction:
+`POST /orders/{order}/cancel` → `OrderService::cancelOrder`, inside a transaction:
 
-1. Block if any **cash** payment is not fully refunded (`amount > refunded_amount`). The message
-   tells the user to refund first. `OrderObserver::deleting` enforces the same rule again at the
-   model layer.
+1. If something was paid, the request must say where it goes: `settlement` = `cash` or `credit`. When
+   each one is refused:
+   [Order lifecycle](07-business-rules/order-lifecycle.md#cancellation-cancelorder--soft-delete--full-unwind).
 2. For each **credit** payment (`is_auto_reversible = true`), post `restoreCredit` → a `CREDIT_APPLY`
    entry giving the customer their store credit back.
 3. Restore stock for every line that has a warehouse, converting secondary units back to base, all
    sharing one `batchId`.
 4. Post `REVERSAL` for `order.total − creditPaymentsTotal` — only the non-credit portion, because
    step 2 already neutralised the credit portion.
-5. Hard-delete the credit `Payment` rows (their ledger entries remain — this is the documented
-   "bookkeeping artifacts" divergence).
-6. Soft-delete the order.
+5. With `cash`: post `REFUND` for the cash paid and `CREDIT_PAYOUT` for the credit paid. With `credit`
+   nothing more is written, so the money is now the customer's credit.
+6. Soft-delete the order. Its payment rows stay. `OrderObserver::deleting` refuses any delete whose
+   charge was not reversed first.
 
 **Worked example.** Order 100, customer had 100 credit:
 
@@ -1009,9 +1016,7 @@ static::creating(fn ($m) => $m->tenant_id ??= currentTenantId());
 the scope no-ops** — which is why it does not break seeders, migrations, or console commands, and why
 it is *not* a substitute for the explicit checks. ✅
 
-**Applied to** (15 models): Order, Product, Customer, Supplier, SupplierPayment, Payment,
-LedgerEntry, Inventory, InventoryTransaction, Warehouse, Store, PurchaseOrder, Expense, Unit,
-AuditLog.
+**Applied to** every model with a `tenant_id` except `User`.
 **Not applied to**: `User` ⚠️, `OrderItem`, `PurchaseOrderItem`, `Tenant`.
 `OrderItem`/`PurchaseOrderItem` have no `tenant_id` column at all — they inherit isolation from their
 parent. `User` has one but does not use the trait: every user query is scoped by hand in
@@ -1241,7 +1246,7 @@ long-lived with no configured expiry ❓. Logout deletes the current token only.
 | Create / update / delete **product** | ✅ | ❌ | ❌ |
 | Create / update / delete **supplier** | ✅ | ❌ | ❌ |
 | Create / update / delete **purchase order** | ✅ | ❌ | ❌ |
-| Create / delete **supplier payment** | ✅ | ❌ | ❌ |
+| Create / correct / cancel **supplier payment**, supplier sheets | ✅ | ❌ | ❌ |
 | Link products ↔ suppliers | ✅ | ❌ | ❌ |
 | Create **store** | ✅ | ❌ | ❌ |
 | Create **warehouse** | ✅ | ✅ | ❌ |
@@ -1415,8 +1420,7 @@ tests and less precise failure messages.
    item edit are untested. This is exactly where [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #1 lives.
 2. **Secondary-unit orders** — `PurchaseOrderMoneyTest` covers conversion on the purchase side;
    nothing covers a *sale* in secondary units end-to-end.
-3. **Concurrency** — one test (`test_concurrent_reversal_of_the_same_supplier_payment_is_rejected`).
-   The `lockForUpdate` reasoning in `PaymentService` is unverified by tests.
+3. ~~**Concurrency**~~ — covered since: `tests/Concurrency/` runs real requests at the same time.
 4. **Deletion cascades** — no test asserts what happens to `inventory_transactions` when a product or
    warehouse is deleted.
 5. **AI endpoints** — only the localized "no data" message is asserted (`LocaleTest`).

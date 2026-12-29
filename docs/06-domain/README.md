@@ -36,7 +36,7 @@ erDiagram
 
 ## Tenancy
 
-`tenant_id` on every business table, filtered by the `ScopedToTenant` global scope on 15 models and scoped explicitly on top of it — the scope no-ops without an authenticated user, so it is a safety net rather than the only layer (see [backend-architecture.md](../01-architecture/backend-architecture.md#multi-tenancy-model)). A `Tenant` has many `Store`s; users belong to the tenant and optionally to one store (`store_id` null = `tenant_admin`).
+`tenant_id` on every business table, filtered by the `ScopedToTenant` global scope and scoped explicitly on top of it — the scope no-ops without an authenticated user, so it is a safety net rather than the only layer (see [backend-architecture.md](../01-architecture/backend-architecture.md#multi-tenancy-model)). A `Tenant` has many `Store`s; users belong to the tenant and optionally to one store (`store_id` null = `tenant_admin`).
 
 ## Entity index
 
@@ -56,7 +56,7 @@ erDiagram
 | SupplierSheet / SupplierSheetLine | [suppliers-and-purchase-orders.md](suppliers-and-purchase-orders.md#supplier-sheets-post-supplier-sheets-added-2026-12) | Many suppliers' payments for one day, saved as one record |
 | SupplierReturn / SupplierRefund | [returns.md](../07-business-rules/returns.md#supplier-returns) | Goods sent back to a supplier; money he paid back |
 
-Not yet built (Phase 3): **StockTransfer** — moving inventory between stores with request/approve workflow. Rules are pre-decided in `CLAUDE.md` (source store approves; staff request only; zero ledger entries; atomic `TRANSFER_OUT`/`TRANSFER_IN`).
+Stock transfers, within one store: the manual ones and the automatic shelf refill during a sale are built. **Not built yet:** staff asking for a transfer and a manager approving it. See [stock-transfers.md](stock-transfers.md).
 
 ## Cross-cutting schema notes
 
@@ -67,6 +67,6 @@ Not yet built (Phase 3): **StockTransfer** — moving inventory between stores w
 
 ---
 **Related documents**: all entity docs above; [Business Rules](../07-business-rules/financial-calculations.md).
-**Future improvements**: add `stock-transfers.md` when Phase 3 lands; ERD column-level detail if onboarding pain appears.
+**Future improvements**: ERD column-level detail if onboarding pain appears.
 **Open questions**: none recorded here.
 **Last review checklist**: [ ] ERD matches migrations, [ ] entity index complete. Last reviewed: 2026-07-08.

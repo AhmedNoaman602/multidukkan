@@ -15,7 +15,7 @@ PHPUnit feature tests in `tests/Feature/`, hitting the HTTP layer. Postman for m
 
 1. **Ledger math** — every `LedgerService` method: balance after each entry-type combination, credit consumption, refund caps (`cannot refund more than available`), adjust-blocked-after-refund.
 2. **Tenant isolation** — for every endpoint: user of tenant A requests tenant B's resource → 403/404 **and** no rows changed. This is the cheapest security net we have.
-3. **Order lifecycle atomicity** — order creation with an out-of-stock item must leave zero orders, zero order_items, zero ledger entries, zero inventory transactions. Same for cancel with unrefunded payments (blocked, nothing changes).
+3. **Order lifecycle atomicity** — order creation with an out-of-stock item must leave zero orders, zero order_items, zero ledger entries, zero inventory transactions. Same for a refused cancel, for example a paid order without a settlement (nothing changes).
 4. **Role boundaries** (as Phase 3 lands) — `store_staff` cannot approve transfers, cannot manage products.
 5. **Unit conversion** — secondary-unit lines: stock deducted in base units, price converted, order total correct.
 

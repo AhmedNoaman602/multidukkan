@@ -301,8 +301,9 @@ column type to fail loudly rather than on a lock to prevent the race — the sec
 `decrement` errors out instead of the second order being cleanly rejected. See
 [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #4.
 
-⚠️ `SupplierPaymentService` uses no locking either, despite doing the same
-"read what's owed, then write" pattern as `PaymentService`. Inconsistent with B10's own reasoning.
+**Updated 2026-12-29**: both gaps are closed. A sale locks its stock rows before checking them
+(`InventoryService::lockRows`), and `SupplierPaymentService` locks the supplier row before it reads
+what is owed.
 
 ### B11. 📌 Batch IDs for activity grouping
 

@@ -56,15 +56,27 @@ Discount and manual total go through the same payment guard as item edits (fully
 
 ```mermaid
 flowchart TD
-    A[DELETE /orders/id] --> B{Any cash payments<br/>not fully refunded?}
-    B -- yes --> X[422: refund all payments first]
-    B -- no --> C[For each credit payment:<br/>CREDIT_APPLY restores the credit]
+    A[POST /orders/id/cancel] --> R{Active return on it,<br/>or paid by a return offset?}
+    R -- yes --> X[422]
+    R -- no --> B{Anything paid,<br/>not refunded yet?}
+    B -- yes --> S[The user must choose:<br/>cash back, or customer credit]
+    B -- no --> C
+    S --> C[For each credit payment:<br/>CREDIT_APPLY restores the credit]
     C --> D[Restore each line's base quantity to its recorded warehouse_id<br/>replenishment transfers are not reversed]
     D --> E[REVERSAL entry for total − credit portion<br/>only if > 0]
-    E --> F[Hard-delete the credit Payment rows<br/>soft-delete the order]
+    E --> G[Cash chosen:<br/>REFUND for the cash paid<br/>CREDIT_PAYOUT for the credit paid]
+    G --> F[Soft-delete the order<br/>its payment rows stay]
 ```
 
-Why this shape: cash must physically leave via the refund flow first (auditable `REFUND` entries); credit merely returns to the pool it came from. The credit-payment rows are deleted (not soft) because `is_auto_reversible` payments are bookkeeping artifacts, not money events — the ledger entries they produced remain, keeping balance math exact.
+**What was paid** goes back in the same step (`settlement`), so nobody has to refund first:
+
+- `credit`: nothing more is written. The money becomes the customer's credit. Refused while the customer has other unpaid invoices.
+- `cash`: refused when the credit that paid the invoice was already used elsewhere. Staff need the shop's staff cash refund setting.
+- A walk-in customer can only get cash.
+
+`GET /orders/{order}/cancellation` tells the screen the amounts and which choices are allowed (`LedgerService::cancellationSummary`). `DELETE /orders/{order}` is the older route and does the same.
+
+The payment rows are not deleted: they stay with the cancelled order, and the ledger entries keep the balance exact.
 
 Net ledger effect of create→cancel is always zero. Worked example, 100 EGP order paid 30 by credit: create → CHARGE 100 (d), PAYMENT 30 (c), CREDIT_CONSUMED 30 (d); cancel → CREDIT_APPLY 30 (c), REVERSAL 70 (c). Debits 130 = credits 130 ✓, and the 30 credit is available again ✓.
 
