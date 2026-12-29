@@ -168,6 +168,7 @@ No cross-tenant read/write path is currently reachable. The residual risk is **H
 - **Exploitation scenario:** Edit a product, set a warehouse quantity 2 → 200; nothing appears in `GET /audit-log`.
 - **Recommended fix:** Route all quantity changes through `InventoryService` so a transaction is always written; or remove `quantity` from these update paths and require the adjust endpoint.
 - **Verification:** Change stock via product/inventory edit → assert a matching `inventory_transactions` row and an audit-log entry exist.
+- **Status:** Fixed (confirmed in the code 2026-12-29) — `PUT /products/{id}` sends `stocks[]` through `InventoryService::setStock`, which logs the difference, and `PUT /inventory/{id}` accepts only `threshold`. Covered by `ProductInitialStockTest`.
 
 ### M-03 — No rate limiting on authenticated endpoints (AI cost/DoS)
 

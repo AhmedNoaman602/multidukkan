@@ -289,9 +289,8 @@ total > (SELECT COALESCE(SUM(amount - COALESCE(refunded_amount,0)),0)
 
 **Two things worth noticing:**
 - 🔍 FIFO orders by **`created_at`**, not `order_date`. A backdated order does not jump the queue.
-- ✅ `whereUnpaid()` counts *all* payments including store credit; the order list's "unpaid amount"
-  statistic in `OrderController::index` uses `cashOnly()`. Those are two different definitions of
-  unpaid, in the same feature. See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #8.
+- ✅ `whereUnpaid()` counts *all* payments including store credit, and so does the order list's "unpaid
+  amount" (`LedgerService::orderPaymentTotals`).
 
 ### Supplier payments follow the same policy, different code
 

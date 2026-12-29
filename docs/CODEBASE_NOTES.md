@@ -22,8 +22,8 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 | 4 | ✅ Fixed — no lock between `checkStock` and `deductStock` | 🟠 | `InventoryService.php:18` |
 | 5 | ✅ Gone — `adjustItem` has no null-warehouse branch | 🟠 | `OrderService.php:355` |
 | 6 | ✅ Fixed — opening stock writes `inventory` with no transaction row | 🟠 | `ProductService.php:48` |
-| 7 | `ProductResource` N+1 on the product list | 🟠 | `ProductController.php:30` |
-| 8 | Two definitions of "unpaid" in the order feature | 🟠 | `OrderController.php:68` |
+| 7 | ✅ Fixed — `ProductResource` N+1 on the product list | 🟠 | `ProductController.php:30` |
+| 8 | ✅ Fixed — two definitions of "unpaid" in the order feature | 🟠 | `OrderController.php:68` |
 | 9 | `PaymentController::index` unpaginated and un-Resourced | 🟠 | `PaymentController.php:18` |
 | 10 | Several other unpaginated full-table reads | 🟠 | multiple |
 | 11 | Balance type lists duplicated in two methods | 🟠 | `LedgerService.php:186,207` |
@@ -94,53 +94,16 @@ of two sales waits and gets a clear 422. `InventoryService::deductStock` locks i
 
 ### 7. `ProductResource` N+1 on the product list
 
-**Files**: [`ProductController.php:30`](../app/Http/Controllers/Api/V1/ProductController.php),
-[`ProductResource.php`](../app/Http/Resources/ProductResource.php)
-
-`ProductController::index` builds the query with no `with()`. `ProductResource::toArray` then does:
-
-```php
-'stocks' => $this->inventories->map(fn ($inv) => [
-    'warehouse_name' => $inv->warehouse->name,   // ← and a second query per inventory row
-    …
-]),
-```
-
-**Cost**: 15 products per page × (1 inventories query + N warehouse queries). With
-`?per_page=all` — which `CreateOrder.jsx` and `QuickSaleModal.jsx` both use — this runs over the
-entire catalogue.
-
-**Fix**: `->with('inventories.warehouse')` in `index` (and `show`). One line.
-
-Given that speed is the owner's explicitly stated #1 quality attribute, and that per-row
-`getBalance()` N+1 has already shipped once and been fixed (`2abffa7`), this is the same mistake in a
-different place.
+**Status**: ✅ Fixed. `ProductController` loads `inventories.warehouse` together with the products, in the list
+and on the product page.
 
 ---
 
 ### 8. Two definitions of "unpaid" in the order feature
 
-**File**: [`app/Http/Controllers/Api/V1/OrderController.php:68`](../app/Http/Controllers/Api/V1/OrderController.php)
-
-```php
-$totalRevenue = (clone $query)->sum('total');
-$paidAmount   = Payment::whereIn('order_id', …)->cashOnly()->sum('amount - refunded_amount');
-$unpaidAmount = round($totalRevenue - $paidAmount, 2);
-```
-
-`cashOnly()` excludes store-credit payments. But `Order::whereUnpaid()` — used by the dashboard, by
-auto-payment, and by `StoreObserver` — counts **all** payments including credit.
-
-**Consequence**: an order fully settled with store credit is `status: 'paid'` in its own row,
-excluded from the dashboard's unpaid count, and **still included** in the order list's
-`unpaid_amount` statistic. Two screens, two numbers, same orders.
-
-**Which is right?** Depends on the question. "How much are we still owed?" should include credit
-payments (the debt is settled). "How much cash have we not yet collected?" shouldn't. The stat is
-labelled `unpaid_amount`, which reads as the first. 🔍
-
-**This is the same shape of bug ADR-003 was written about** — two places independently deciding what
-"owed" means — just in a statistic rather than a balance.
+**Status**: ✅ Fixed. The order list's `unpaid_amount` comes from `LedgerService::orderPaymentTotals`,
+which counts every payment, store credit included, like `Order::whereUnpaid()`. Before that the
+controller did its own math and left credit payments out. Covered by `OrdersListSettledTotalsTest`.
 
 ---
 
@@ -358,7 +321,7 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
 3. #11 — extract the balance type lists to constants. One refactor, removes a whole bug class.
 
 **Do soon (cheap wins):**
-4. #7 — eager-load `inventories.warehouse`. One line, and speed is the stated #1 requirement.
+4. ~~#7 — eager-load `inventories.warehouse`.~~ ✅ Fixed.
 5. ~~#3 — add `withTrashed()` to PO invoice numbering.~~ ✅ Fixed.
 6. #25 — fix the two stale lines in the AI guide. They actively mislead every future AI session,
    which is a compounding cost.
@@ -366,7 +329,7 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
 **Do when you're next in the area:**
 7. ~~#6 — route opening stock through `InventoryService`.~~ ✅ Fixed.
 8. #9, #10 — paginate the unbounded reads.
-9. #8 — decide what `unpaid_amount` means and make both places agree.
+9. ~~#8 — decide what `unpaid_amount` means and make both places agree.~~ ✅ Fixed.
 10. ~~#12 — add locking to `SupplierPaymentService`.~~ ✅ Fixed.
 
 **Discuss before doing** (these need a decision, not a patch):
@@ -382,7 +345,7 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
 [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) for the reasoning behind the deliberate items.
 **Future improvements**: re-audit after each finding is addressed; append new findings with the same
 severity scale.
-**Open questions**: what should `unpaid_amount` mean (#8)? Should ADR-005 be superseded
-or should the schema be brought in line with it (#25)?
+**Open questions**: should ADR-005 be superseded or should the schema be brought in line with it
+(#25)?
 **Last review checklist**: [ ] line numbers still accurate, [ ] fixed items removed, [ ] "deliberate"
 table matches the AI guide's divergence table. Last reviewed: 2026-08-30.

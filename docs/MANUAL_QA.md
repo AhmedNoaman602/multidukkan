@@ -332,9 +332,8 @@ SELECT type, amount, description FROM ledger_entries WHERE customer_id = <id> OR
 
 **Recall**: why does spending credit write **two** entries? What breaks with only `PAYMENT`?
 
-⚠️ **Known inconsistency — expect it**: the orders-list `unpaid_amount` stat uses `cashOnly()`, so an
-order settled with store credit still counts toward it, while the dashboard's unpaid count doesn't
-([CODEBASE_NOTES #8](CODEBASE_NOTES.md)).
+**Also check**: the part paid from credit counts as paid. The orders list's unpaid total goes up by
+`250`, not `400`.
 
 ---
 
@@ -559,9 +558,7 @@ Fill this in as you go. Don't fix anything until the flow is finished.
 
 | Known issue | Where |
 |---|---|
-| Orders-list `unpaid_amount` ignores credit payments | [CODEBASE_NOTES #8](CODEBASE_NOTES.md) |
 | `cost_price` not rolled back on PO cancel | [ARCHITECTURE_DECISIONS A8](ARCHITECTURE_DECISIONS.md) |
-| Product list N+1 on `inventories.warehouse` | [CODEBASE_NOTES #7](CODEBASE_NOTES.md) |
 
 ---
 

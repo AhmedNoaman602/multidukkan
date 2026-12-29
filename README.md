@@ -83,8 +83,6 @@ See [ADR-003](docs/01-architecture/decisions/ADR-003-ledger-single-source-of-tru
 
 Sales are taken from the store's shelf. If the shelf is short, the backend refills exactly the shortfall from the same store's storage locations, records it as a replenishment transfer linked to the order, and then completes the sale — all inside one database transaction, so a failed sale leaves no half-moved stock ([ADR-010](docs/01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md), [`docs/06-domain/stock-transfers.md`](docs/06-domain/stock-transfers.md)).
 
-One gap is known and tracked: `InventoryService::setStock` writes a quantity directly without logging a transaction. That is finding M-02 in the security audit, still open.
-
 Order items snapshot the product name and price at sale time, so editing a product does not rewrite past invoices ([ADR-005](docs/01-architecture/decisions/ADR-005-snapshot-pricing.md)). Purchase receipts recalculate weighted-average cost ([ADR-008](docs/01-architecture/decisions/ADR-008-weighted-average-costing.md)).
 
 ### Layers are strict
@@ -116,7 +114,7 @@ The React client lives in its own repository, [multidukkan-frontend](https://git
 
 **Server state vs UI state.** TanStack Query owns everything read from the API; component state owns only UI concerns. Writes are deliberately not `useMutation` — they are direct calls on the shared client followed by explicit `invalidateQueries` on the affected keys.
 
-**Role-aware routing.** `PrivateRoute` gates on the presence of a token. `RoleRoute` takes a capability predicate from `src/lib/permissions.js`, whose two functions mirror the server's `view-cost-data` and `view-reports` gates. Supplier, purchase-order and report routes sit behind it.
+**Role-aware routing.** `PrivateRoute` gates on the presence of a token. `RoleRoute` takes a capability predicate from `src/lib/permissions.js`, whose functions each mirror a gate or policy on the server, such as `view-cost-data` and `view-reports`. Supplier, purchase-order, report, account statement and stock transfer routes sit behind it.
 
 > **This is user experience, not security.** Hiding a route, a column or a cost price in React prevents a user from being offered a dead end that the API would reject anyway. It is not an access control. Authorization is enforced independently in the Laravel backend by policies and gates, and the cross-store exposure tests exercise that server-side. Anyone can edit client-side JavaScript; nobody can edit the policy layer.
 
@@ -146,7 +144,7 @@ Coverage is concentrated where mistakes are expensive:
 
 Test conventions are in [`docs/04-engineering-standards/testing-strategy.md`](docs/04-engineering-standards/testing-strategy.md).
 
-This is the backend suite. **The frontend repository has no automated tests** — it is checked by `npm run build` and `npm run lint` only.
+This is the backend suite. The frontend repository has its own unit tests (`npm test`) for its logic, such as money rounding and payment sheets. It has no component or browser tests.
 
 ---
 
@@ -263,10 +261,9 @@ Finding C-01 in the security audit — Telescope shipping enabled, which could p
 ## Known limitations
 
 - No CI pipeline or automated pre-deploy checks. The deployment steps above are manual.
-- `setStock` bypasses the inventory transaction log (audit M-02, open).
 - Stock transfers are made by admins and store managers only; the staff request-and-approve flow is not built yet.
 - Remaining medium and low findings from the security audit are listed, with reasoning, in [`docs/security/SECURITY-AUDIT.md`](docs/security/SECURITY-AUDIT.md).
-- The frontend has no automated tests, and its bundle is not code-split.
+- The frontend has no component or browser tests, and its bundle is not code-split.
 
 ---
 

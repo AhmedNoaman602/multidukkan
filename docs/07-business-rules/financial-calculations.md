@@ -75,7 +75,7 @@ A return is its own event on its `return_date`; a reversal is another event on t
 
 `sales_gross_profit` is the old `gross_profit` and still equals Σ `profit_by_order`. Settlement (cash, credit, offsets) never changes these numbers.
 
-Net profit inherits gross_profit's known limitation: uses **current** `product.cost_price`, not a historical snapshot, so past-period net profit will drift if costs change later. Expenses are **not** ledger entries — they intentionally live outside `LedgerService`/`ledger_entries` (they're operating costs, not customer/supplier debt), so this is the one place their totals get aggregated.
+The cost behind both profits is the one saved on the invoice line (`order_items.unit_cost_at_sale`), so a later cost change never moves the profit of a past period. An invoice with a line of unknown cost is left out of profit. Expenses are **not** ledger entries — they intentionally live outside `LedgerService`/`ledger_entries` (they're operating costs, not customer/supplier debt), so this is the one place their totals get aggregated.
 
 ## Taxes
 
@@ -83,6 +83,6 @@ There are none. No VAT/tax fields exist anywhere. If taxes ever enter scope, the
 
 ---
 **Related documents**: [Ledger](../06-domain/ledger.md), [Payments & Credit](../06-domain/payments-and-credit.md), [Order Lifecycle](order-lifecycle.md).
-**Future improvements**: snapshot cost on order items → true profit reports; reconciliation command (`orders.total` vs `ORDER_CHARGE`).
+**Future improvements**: reconciliation command (`orders.total` vs `ORDER_CHARGE`).
 **Open questions**: none the code doesn't already answer.
 **Last review checklist**: [ ] every formula spot-checked against its listed method. Last reviewed: 2026-07-08.
