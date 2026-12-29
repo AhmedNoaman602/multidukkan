@@ -233,6 +233,25 @@ class SupplierSheetTest extends TestCase
         $this->assertNothingSaved();
     }
 
+    public function test_a_refused_line_names_the_field_in_words(): void
+    {
+        foreach (['ar' => ['المبلغ', 'المورد', 'طريقة الدفع'], 'en' => ['amount', 'supplier', 'payment method']] as $lang => [$amount, $supplier, $method]) {
+            $this->withHeaders(['X-Locale' => $lang]);
+
+            $errors = $this->save([
+                $this->line($this->delta, 50),
+                ['amount' => 100000000, 'method' => 'gold'],
+            ])->assertStatus(422)->json('errors');
+
+            $this->assertStringContainsString($amount, $errors['lines.1.amount'][0]);
+            $this->assertStringContainsString($supplier, $errors['lines.1.supplier_id'][0]);
+            $this->assertStringContainsString($method, $errors['lines.1.method'][0]);
+            $this->assertStringNotContainsString('lines.', implode(' ', array_merge(...array_values($errors))));
+        }
+
+        $this->assertNothingSaved();
+    }
+
     public function test_the_sheet_date_follows_the_payment_date_rules(): void
     {
         foreach (['2026-12-20', '2026-09-30', '18/12/2026'] as $date) {

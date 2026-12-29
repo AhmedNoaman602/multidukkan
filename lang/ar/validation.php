@@ -234,6 +234,11 @@ return [
         'items.*.unit_type' => 'الوحدة',
         'items.*.unit_price' => 'سعر الوحدة',
 
+        'lines.*.customer_id' => 'العميل',
+        'lines.*.supplier_id' => 'المورد',
+        'lines.*.amount' => 'المبلغ',
+        'lines.*.method' => 'طريقة الدفع',
+
         'products' => 'المنتجات',
         'products.*.product_id' => 'المنتج',
         'products.*.cost_price' => 'سعر التكلفة',

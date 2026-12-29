@@ -223,6 +223,25 @@ class CashSheetTest extends TestCase
         $this->assertNothingSaved();
     }
 
+    public function test_a_refused_line_names_the_field_in_words(): void
+    {
+        foreach (['ar' => ['المبلغ', 'العميل', 'طريقة الدفع'], 'en' => ['amount', 'customer', 'payment method']] as $lang => [$amount, $customer, $method]) {
+            $this->withHeaders(['X-Locale' => $lang]);
+
+            $errors = $this->save([
+                $this->line($this->ali, 50),
+                ['amount' => 100000000, 'method' => 'gold'],
+            ])->assertStatus(422)->json('errors');
+
+            $this->assertStringContainsString($amount, $errors['lines.1.amount'][0]);
+            $this->assertStringContainsString($customer, $errors['lines.1.customer_id'][0]);
+            $this->assertStringContainsString($method, $errors['lines.1.method'][0]);
+            $this->assertStringNotContainsString('lines.', implode(' ', array_merge(...array_values($errors))));
+        }
+
+        $this->assertNothingSaved();
+    }
+
     public function test_the_sheet_date_follows_the_payment_date_rules(): void
     {
         $staff = User::factory()->create([
