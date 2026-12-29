@@ -51,10 +51,9 @@ None recorded here. The three that were listed (invoice numbers after 999, `adju
 1. Recomputing balances as `total − payments` in a controller or resource — the founding sin.
 2. Per-row `getBalance()` in a list instead of the batch method — N+1 (shipped once, fixed in `2abffa7`).
 3. "Fixing" stored `orders.total` back to derived — see divergence table.
-4. Forgetting the null-warehouse branch when adding stock-touching code — throws `firstOrFail` at runtime.
-5. Handling only `base` unit type — secondary lines corrupt stock counts if conversion is skipped.
-6. Writing tests with hardcoded IDs or without DB-state assertions on failure paths.
-7. Trusting the project CLAUDE.md status section over the code — the code is newer; these docs arbitrate.
+4. Handling only `base` unit type — secondary lines corrupt stock counts if conversion is skipped.
+5. Writing tests with hardcoded IDs or without DB-state assertions on failure paths.
+6. Trusting the project CLAUDE.md status section over the code — the code is newer; these docs arbitrate.
 
 ## Escalate to the human (do not decide yourself)
 

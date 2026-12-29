@@ -21,7 +21,7 @@ recognise these when you hit them, and so nobody "fixes" something that is delib
 | 3 | ✅ Fixed — PO invoice numbering ignores soft-deleted POs | 🟠 | `PurchaseOrderService.php:31` |
 | 4 | ✅ Fixed — no lock between `checkStock` and `deductStock` | 🟠 | `InventoryService.php:18` |
 | 5 | ✅ Gone — `adjustItem` has no null-warehouse branch | 🟠 | `OrderService.php:355` |
-| 6 | Opening stock writes `inventory` with no transaction row | 🟠 | `ProductService.php:48` |
+| 6 | ✅ Fixed — opening stock writes `inventory` with no transaction row | 🟠 | `ProductService.php:48` |
 | 7 | `ProductResource` N+1 on the product list | 🟠 | `ProductController.php:30` |
 | 8 | Two definitions of "unpaid" in the order feature | 🟠 | `OrderController.php:68` |
 | 9 | `PaymentController::index` unpaginated and un-Resourced | 🟠 | `PaymentController.php:18` |
@@ -86,29 +86,9 @@ of two sales waits and gets a clear 422. `InventoryService::deductStock` locks i
 
 ### 6. Opening stock writes `inventory` with no transaction row
 
-**File**: [`app/Services/ProductService.php:48`](../app/Services/ProductService.php)
-
-```php
-foreach ($data['stocks'] ?? [] as $stock) {
-    Inventory::create([... 'quantity' => $stock['quantity'] ?? 0, ...]);   // no log
-}
-if (!empty($data['opening_quantity'])) {
-    $inventory = Inventory::firstOrCreate([...]);
-    $inventory->increment('quantity', (int) $data['opening_quantity']);    // no log
-}
-```
-
-This bypasses `InventoryService` entirely, violating the rule *"never mutate `inventory.quantity`
-outside `InventoryService`; every mutation logs a transaction row."*
-
-**Consequence**: stock that arrives at product **creation** is invisible in the activity feed and in
-`inventory_transactions`. Stock changed later through `ProductController::update` **is** visible —
-that path uses `setStock()`, which logs correctly. So the stock history of a product has a hole at
-exactly its starting point, and a merchant auditing "where did these 50 units come from?" finds
-nothing.
-
-**Fix**: route both writes through `InventoryService::setStock(...)`, which already does exactly this
-job and logs it. `ProductController::update` shows the pattern.
+**Status**: ✅ Fixed. `ProductService::syncStocks` sends every starting quantity through
+`InventoryService::setStock`, which logs it. The separate `opening_quantity` field is gone. Covered by
+`ProductInitialStockTest`.
 
 ---
 
@@ -336,16 +316,15 @@ value is what gets saved.
 
 ### 25. Docs contradict the code
 
-Three places where following the documentation would mislead you:
+Places where following the documentation would mislead you:
 
 | Doc | Claim | Reality |
 |---|---|---|
 | `09-ai-collaboration/ai-collaboration-guide.md`, divergence table | "PO stock receipts logged as `RETURN` type" | `PurchaseOrderService` passes `TYPE_PURCHASE_IN`/`TYPE_PURCHASE_OUT` explicitly |
 | `ADR-005` | `purchase_order_items` snapshots `product_name` | No such column, no such fillable key |
-| `ADR-007` | `purchase_order_items.warehouse_id` is nullable | It is `NOT NULL` in the migration |
 
-The first is stale — the code moved on. The last two are ADRs describing an implementation that
-was never fully built; since ADRs are immutable, they need superseding entries rather than edits.
+The first is fixed in the guide. The second is an ADR describing something that was never built; since
+ADRs are immutable, it needs a superseding entry rather than an edit.
 
 ---
 
@@ -362,7 +341,7 @@ was never fully built; since ADRs are immutable, they need superseding entries r
 | Arabic validation messages | The users are Arabic-speaking merchants. Do not translate. |
 | `manual_total`, price overrides, backdated `order_date` | Merchant escape hatches. Flexibility is the feature. Do not add validation that blocks them. |
 | The discount is saved as `0` when `manual_total` is set | Business rule: the two are mutually exclusive. Tested in `ManualTotalTest`. |
-| Two different groupings (`$aggregated` and `$mergedItems`) over the same lines | Different keys for different jobs — see [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) §6. |
+| Two different groupings (`$baseNeeds` and `$mergedItems`) over the same lines | Different keys for different jobs — see [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) §6. |
 | `lockForUpdate()` on reads that look like plain sums in `PaymentService` | Required — a plain read would reuse the pinned REPEATABLE READ snapshot. The comments explain it. |
 | Microsecond timestamps on three tables | Feed ordering depends on them. |
 | `wasRecentlyCreated` early-return in `OrderObserver::updated` | Filters the phantom create-time write. Tested. |
@@ -385,7 +364,7 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
    which is a compounding cost.
 
 **Do when you're next in the area:**
-7. #6 — route opening stock through `InventoryService`.
+7. ~~#6 — route opening stock through `InventoryService`.~~ ✅ Fixed.
 8. #9, #10 — paginate the unbounded reads.
 9. #8 — decide what `unpaid_amount` means and make both places agree.
 10. ~~#12 — add locking to `SupplierPaymentService`.~~ ✅ Fixed.
@@ -403,7 +382,7 @@ Not a mandate — my reading of impact vs effort. Everything here is a small dif
 [ARCHITECTURE_DECISIONS.md](ARCHITECTURE_DECISIONS.md) for the reasoning behind the deliberate items.
 **Future improvements**: re-audit after each finding is addressed; append new findings with the same
 severity scale.
-**Open questions**: what should `unpaid_amount` mean (#8)? Should ADR-005 and ADR-007 be superseded
-or should the schema be brought in line with them (#25)?
+**Open questions**: what should `unpaid_amount` mean (#8)? Should ADR-005 be superseded
+or should the schema be brought in line with it (#25)?
 **Last review checklist**: [ ] line numbers still accurate, [ ] fixed items removed, [ ] "deliberate"
 table matches the AI guide's divergence table. Last reviewed: 2026-08-30.

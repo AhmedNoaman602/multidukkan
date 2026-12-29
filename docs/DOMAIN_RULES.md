@@ -72,7 +72,7 @@ Any foreign ID arriving in a request body is checked, not trusted:
 'customer_id' => ['required', 'exists:customers,id', new BelongsToTenant(Customer::class, $tenantId)],
 ```
 
-Used in: `StoreOrderRequest`, `StoreOrderItemRequest`, `StorePurchaseOrderRequest`,
+Used in: `StoreOrderRequest`, `StorePurchaseOrderRequest`,
 `StoreProductRequest`, `UpdateProductRequest`, `StoreInventoryRequest`, `AutoPaymentRequest` and
 others. Failure is a 422, so the caller can't distinguish "doesn't exist" from "isn't yours".
 
@@ -216,16 +216,14 @@ That row in the divergence table should be updated.
 
 ### Invariants
 
-1. `inventory.quantity >= 0` — enforced by `unsignedInteger` at the DB level, and by `checkStock`
-   / `adjustStock`'s own guard at the application level.
+1. `inventory.quantity >= 0` — enforced by `unsignedInteger` at the DB level, and by
+   the checks in `InventoryService` and `StockFulfillmentService` before it.
 2. One `inventory` row per `(warehouse_id, product_id)` — UNIQUE constraint.
 3. **Stock is stored in base units, always.** Every caller converts by `conversion_factor` before
    calling `InventoryService`.
-4. Every quantity change has a matching transaction row.
-   ⚠️ **Broken in `ProductService::createProduct`** — opening stock writes `inventory` directly.
-   See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #6.
-5. `deductStock`/`restoreStock` never create an inventory row (`firstOrFail`). Only `ensureStockRow`
-   and `setStock` may.
+4. Every quantity change has a matching transaction row, opening stock included.
+5. `deductStock`/`restoreStock` never create an inventory row (`firstOrFail`). Only `ensureStockRow`,
+   `ensureStockRows` and `setStock` may.
 
 ---
 

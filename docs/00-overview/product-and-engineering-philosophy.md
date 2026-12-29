@@ -10,7 +10,7 @@ The first real customer is a real business (the founder's father's stores). This
 
 1. **Speed is the product.** The business owner explicitly named speed as the #1 quality attribute. A feature that makes a screen slower is a regression even if it "adds value". N+1 queries and unpaginated fetches are bugs, not tech debt.
 2. **Debt tracking is the killer feature.** Small Egyptian merchants run on informal credit ("اكتبها عليّ"). The ledger — who owes what, precisely, with history — is the reason this product exists. It must never be wrong. A wrong balance destroys trust permanently.
-3. **Bilingual reality.** Users operate in Arabic; the code is English. User-facing validation messages may be Arabic (see `InventoryService::checkStock`). Products carry `description_ar` / `description_en`.
+3. **Bilingual reality.** Users operate in Arabic; the code is English. User-facing validation messages may be Arabic (see `lang/ar/messages.php`). Products carry `description_ar` / `description_en`.
 4. **Flexibility over enforcement.** Real shops need escape hatches: manual price overrides on order items, `manual_total` on orders, custom `order_date` for backdated entries, walk-in customers. The system records what happened; it does not force an idealized workflow.
 
 ## Engineering philosophy

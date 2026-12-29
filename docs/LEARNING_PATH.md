@@ -99,7 +99,7 @@ dual units.
 1. A product has `price = 10`, `price_b = 8`, `price_c = null`. What does a tier-`c` customer pay, and
    which line of code decides?
 2. `conversion_factor = 12`, base unit `pcs`, secondary `box`. Selling 3 boxes deducts how much stock?
-3. Why is `opening_quantity` stored on the product but never read after creation?
+3. A new product starts with 2 boxes on the shelf. Which rows are written, and with what quantity?
 4. What is the difference between `products.cost_price` and `supplier_products.cost_price`?
 
 **Exercise**: trace one field — `secondary_unit` — through every layer: migration → model →
@@ -143,7 +143,8 @@ reasoning in two sentences. This is a real open decision — your answer matters
 sourcing.
 
 **Read**:
-- `app/Services/InventoryService.php` — the whole file, it's 173 lines
+- `app/Services/InventoryService.php` — the whole file
+- `app/Services/StockFulfillmentService.php` — how a sale takes its stock
 - `app/Models/Inventory.php`, `app/Models/InventoryTransaction.php`
 - `tests/Feature/InventoryTest.php`
 - [`07-business-rules/costing-and-inventory-rules.md`](07-business-rules/costing-and-inventory-rules.md)
@@ -153,7 +154,7 @@ sourcing.
 - The current quantity is **authoritative for reads** — nothing replays the log. So this is
   state-with-an-audit-log, not event sourcing, and the trade-off is fast reads for undetectable
   drift.
-- The five mutation methods and why `deductStock`/`restoreStock` use `firstOrFail` while
+- The methods that change stock, and why `deductStock`/`restoreStock` use `firstOrFail` while
   `ensureStockRow` exists separately.
 - `unsignedInteger` as the last line of defence against negative stock.
 
@@ -161,8 +162,8 @@ sourcing.
 1. Why can't `deductStock` create a missing inventory row? Which caller is allowed to, and why that
    one?
 2. What is `batch_id` for, and what breaks in the UI without it?
-3. Give a sequence of two concurrent requests where `checkStock` passes for both. What stops actual
-   corruption?
+3. Two cashiers sell the last piece at the same moment. What makes the second one get a clean 422
+   instead of selling it twice?
 4. Why does `adjustStock` convert secondary units but `deductStock` does not?
 
 **Exercise**: read `StockFulfillmentService::fulfill` side by side with `OrderService::cancelOrder`. One
@@ -191,17 +192,17 @@ order. Then answer: what could happen if the two used a different order?
 - `order_date` vs `created_at`.
 
 **Answer without looking:**
-1. Why is stock aggregated by `product + warehouse` for the check, but merged by
-   `product + warehouse + unit_type` for the rows? Give a concrete case where using one key for both
+1. Why is the stock need summed per product, but the invoice rows are merged by product, unit, factor
+   and price? Give a concrete case where using one key for both
    breaks something.
 2. Order for 100, customer has 60 credit. Exactly which rows are written, in which tables?
 3. `order.status` is never stored. Where does the frontend's "paid" badge come from?
-4. What does `manual_total` do, and what happens to it when someone later edits an item?
+4. What does `manual_total` do, and why can nobody change it after the invoice is saved?
 5. Why does `OrderObserver::updated` return early when `wasRecentlyCreated` is true?
 
 **Exercise**: on paper, without opening the file, list every table row created by a single
-`POST /orders` for a 2-line order from a customer with no credit, `pay_immediately: false`. Then
-check. (Answer: 1 order + 2 order_items + 2 inventory updates + 2 inventory_transactions +
+`POST /orders` for a 2-line order from a customer with no credit, `pay_immediately: false`, when the
+shelf has enough. Then check. (Answer: 1 order + 2 order_items + 2 inventory updates + 2 inventory_transactions +
 1 ledger_entry. Zero audit_logs — and knowing *why* zero is the real test.)
 
 **Done when**: you can draw the whole flow on a whiteboard from memory.

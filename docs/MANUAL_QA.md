@@ -130,8 +130,7 @@ bounced existing admins back to onboarding incorrectly.
 - [ ] Create a simple product: name, SKU, `price`
 - [ ] Create one with **all six prices** (`price` + `price_a`…`price_e`)
 - [ ] Create one with **dual units**: `unit = pcs`, `secondary_unit = box`, `conversion_factor = 12`
-- [ ] Create one with `opening_quantity = 25` and no warehouse selected
-- [ ] Create one with `stocks[]` — pick a warehouse, set quantity and threshold
+- [ ] Create one with starting stock: 2 boxes on the shelf, and set its threshold
 - [ ] Attach 2 suppliers via the multi-select
 - [ ] Edit the product: change the price, remove one supplier, change stock quantity
 - [ ] Try to reuse an existing SKU → must be rejected (unique per tenant)
@@ -141,19 +140,15 @@ bounced existing admins back to onboarding incorrectly.
 | Check | Expected |
 |---|---|
 | `products.cost_price` after create | Whatever you typed, or `NULL`. Never auto-computed here. |
-| `opening_quantity = 25`, no warehouse | Stock lands in the tenant's **first warehouse by id** |
+| 2 boxes on the shelf | `inventory.quantity` = **24** (base units) |
 | `supplier_products` rows | 2, both with your `tenant_id` stamped server-side |
 | After removing 1 supplier | 1 row — `syncSuppliers` detaches what you left out |
 | `ProductResource.profit_margin` | `price − cost_price`, `NULL` when `cost_price` is `NULL` |
 
-⚠️ **Known gap — expect this, don't log it as new**: opening stock and `stocks[]` at *create* time
-write straight to `inventory` with **no `inventory_transactions` row**
-([CODEBASE_NOTES #6](CODEBASE_NOTES.md)). Editing stock later *does* log correctly. So:
+Starting stock is logged like any other change:
 
 ```sql
--- after CREATE with opening_quantity: expect 0 rows
-SELECT * FROM inventory_transactions WHERE product_id = <new id>;
-
+-- after CREATE with starting stock: expect one ADJUSTMENT_IN row
 -- after EDITING the stock quantity: expect an ADJUSTMENT_IN / ADJUSTMENT_OUT row
 SELECT type, quantity, notes, batch_id FROM inventory_transactions WHERE product_id = <new id>;
 ```
@@ -189,8 +184,8 @@ SELECT id, code, name, price_tier, is_walk_in FROM customers WHERE tenant_id = @
 
 **Predict the DB state before you look.** Then:
 
-- [ ] Create an order: 2 line items, both base units, warehouse selected, no discount, no immediate
-      payment
+- [ ] Create an order: 2 line items, both base units, enough stock on the shelf, no discount, no
+      immediate payment
 
 | Table | Expected rows | Detail |
 |---|---|---|
@@ -246,8 +241,8 @@ This is the invariant that matters most: **stock is always stored in base units.
 - [ ] An order entered on an earlier day → only the notes can change
 - [ ] As `store_staff` → no edit button
 
-**Recall**: why is stock aggregated by `product + warehouse` for the check, but merged by
-`product + warehouse + unit_type` for the rows?
+**Recall**: why is the stock need summed per product, but the invoice rows are merged by product, unit,
+factor and price?
 
 ---
 
@@ -564,7 +559,6 @@ Fill this in as you go. Don't fix anything until the flow is finished.
 
 | Known issue | Where |
 |---|---|
-| Opening stock writes no `inventory_transactions` row | [CODEBASE_NOTES #6](CODEBASE_NOTES.md) |
 | Orders-list `unpaid_amount` ignores credit payments | [CODEBASE_NOTES #8](CODEBASE_NOTES.md) |
 | `cost_price` not rolled back on PO cancel | [ARCHITECTURE_DECISIONS A8](ARCHITECTURE_DECISIONS.md) |
 | Product list N+1 on `inventories.warehouse` | [CODEBASE_NOTES #7](CODEBASE_NOTES.md) |

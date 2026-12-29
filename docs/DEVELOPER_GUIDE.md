@@ -174,18 +174,20 @@ There is **no tenant middleware**. Tenant isolation is done by a model trait, no
 
 #### Services — `app/Services/`
 
-This is where the system actually lives. Eight services:
+This is where the system actually lives. The main ones:
 
 | Service | Owns | Called by | Calls |
 |---|---|---|---|
 | `LedgerService` | All money truth: balances, charges, payments applied, credit, refunds | Everything financial | nothing (leaf) |
-| `OrderService` | Order lifecycle: create, update notes and date, cancel | `OrderController` | `InventoryService`, `LedgerService` |
+| `OrderService` | Order lifecycle: create, update notes and date, cancel | `OrderController` | `StockFulfillmentService`, `InventoryService`, `LedgerService` |
+| `StockFulfillmentService` | Taking a sale's stock from the shelf, refilling it from storage first if needed | `OrderService` | `InventoryService`, `StockTransferService` |
+| `StockTransferService` | Moving stock between two locations of one store | `StockTransferController`, `StockFulfillmentService` | `InventoryService` |
 | `PaymentService` | Direct payment, auto-payment, FIFO distribution | `PaymentController` | `LedgerService` |
-| `InventoryService` | Every mutation of `inventory.quantity` + its transaction log | `OrderService`, `PurchaseOrderService`, `ProductController`, `InventoryController` | nothing (leaf) |
+| `InventoryService` | Every mutation of `inventory.quantity` + its transaction log | Every service that moves stock, `InventoryController` | nothing (leaf) |
 | `PurchaseOrderService` | PO lifecycle + weighted-average costing | `PurchaseOrderController` | `InventoryService`, `LedgerService` |
 | `SupplierPaymentService` | Paying suppliers, correcting and cancelling a payment, supplier credit | `SupplierPaymentController`, `SupplierReceiptController`, `SupplierSheetService`, `PurchaseOrderService` | `LedgerService`, `IdempotencyService` |
 | `SupplierSheetService` | Many suppliers' payments saved as one sheet | `SupplierSheetController` | `SupplierPaymentService`, `IdempotencyService` |
-| `ProductService` | Product creation + opening stock | `ProductController` | nothing |
+| `ProductService` | Product creation + stock per location from the product form | `ProductController` | `InventoryService` |
 | `ExpenseService` | Expense CRUD + period totals for reports | `ExpenseController`, `ReportController` | nothing |
 
 Plus `app/Services/AI/` (Groq via the Prism library) for product descriptions, insights and chat —
@@ -345,7 +347,6 @@ graph LR
   - `cost_price` — weighted average, maintained by `PurchaseOrderService` (ADR-008).
   - **Dual units**: `unit` (base), `secondary_unit`, `conversion_factor`. A "box of 12" is
     `unit='pcs'`, `secondary_unit='box'`, `conversion_factor=12`.
-  - `opening_quantity` — written once at creation, never touched again.
 - **Rule that must hold**: **stock is always stored in base units.** Every service that accepts a
   `unit_type` multiplies by `conversion_factor` before touching inventory.
 
@@ -397,12 +398,10 @@ A balance is always `getBalance()`, never `total − payments`.
   model), `inventory_transactions`.
 - **Shape**: `inventory` is one row per `(warehouse_id, product_id)` with a UNIQUE constraint,
   holding `quantity` and `threshold`.
-- **Negative stock is impossible**: `inventory.quantity` is `unsignedInteger`, and `checkStock()`
-  rejects deductions that exceed availability with a 422.
-- **Every mutation logs**: `deductStock`, `restoreStock`, `adjustStock`, `setStock` all write an
-  `inventory_transactions` row. ⚠️ `ProductService::createProduct` is the exception — opening stock
-  is written straight to `inventory` with no transaction row. See
-  [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #6.
+- **Negative stock is impossible**: `inventory.quantity` is `unsignedInteger`, and taking more than
+  there is gives a 422 before the database has to refuse it.
+- **Every mutation logs**: each change of a quantity writes an `inventory_transactions` row, opening
+  stock included.
 
 ### Purchase Orders
 
@@ -442,7 +441,7 @@ sequenceDiagram
     participant C as OrderController
     participant FR as StoreOrderRequest
     participant OS as OrderService
-    participant IS as InventoryService
+    participant SF as StockFulfillmentService
     participant LS as LedgerService
     participant DB as MySQL
 
@@ -452,17 +451,19 @@ sequenceDiagram
     C->>C: authorize('create', Order::class)
     C->>OS: createOrder(data)
     OS->>DB: BEGIN
-    OS->>DB: load customer (tenant-scoped)
-    OS->>DB: load products whereIn (tenant-scoped)
-    OS->>OS: normalise each line → base qty + tier price
-    OS->>OS: aggregate by product+warehouse
-    OS->>IS: checkStock per aggregate
-    IS-->>OS: 422 if short
+    OS->>DB: load + lock customer (tenant-scoped)
+    OS->>DB: load products whereIn, and the store's shelf
+    OS->>OS: each line → base qty + price, sum the need per product
     OS->>DB: INSERT order (invoice number generated)
-    OS->>OS: merge by product+warehouse+unit_type
+    OS->>OS: merge identical lines
+    OS->>SF: fulfill(order, shelf, needs)
+    SF->>DB: lock stock rows, then products
+    SF-->>OS: 422 if shelf + storage can't cover it
+    SF->>DB: shelf short? move the missing part from storage
+    SF->>DB: take each need from the shelf (SALE)
+    SF-->>OS: cost of each product
     loop each merged line
         OS->>DB: INSERT order_item
-        OS->>IS: deductStock → UPDATE inventory + INSERT inventory_transaction
     end
     OS->>LS: getBalance → credit available?
     OS->>DB: UPDATE orders.total = chargeAmount
@@ -485,26 +486,26 @@ sequenceDiagram
 | # | Step | Why it happens here |
 |---|---|---|
 | 1 | `createOrder` runs `createOrderAttempt` in a loop, up to 3 times | The `(tenant_id, invoice_number)` UNIQUE index can collide under concurrency. A duplicate-key `QueryException` (SQLSTATE 23000 naming that index) is caught and retried with a freshly generated number. Any other `QueryException` re-throws. |
-| 2 | `DB::transaction(...)` wraps everything | Order + items + stock + ledger + payments must all commit or all vanish. Selling stock without charging for it, or charging without moving stock, is the failure this prevents. |
+| 2 | `DB::transaction(...)` wraps everything | Order + items + stock + ledger + payments must all commit or all vanish. Selling stock without charging for it, or charging without moving stock, is the failure this prevents. A deadlock is retried, up to 3 times. |
 | 3 | `$batchId = Str::uuid()` | Groups this order's per-line `inventory_transactions` rows so the activity feed shows *one* "sale" event, not one per product. |
-| 4 | Load customer with tenant-scoped `findOrFail` | 404 rather than leaking that another tenant's customer exists. |
+| 4 | Load the customer, tenant-scoped, and lock the row (not for a walk-in) | 404 rather than leaking that another tenant's customer exists. The lock stops two sales at the same moment from spending the same credit. |
 | 5 | Load all products in **one** `whereIn` + `keyBy('id')`; `abort_if` on count mismatch → 404 | No queries in loops. The count check catches a product that passed FormRequest validation but isn't loadable. |
 | 6 | **Normalisation loop** → `$validatedItems` | Converts every line into the two numbers the rest of the method needs: `stockQty` (always base units) and `unitPrice`. Price resolution: explicit `unit_price` override wins; otherwise the customer's tier price (`price_a`…`price_e`, falling back to `price`), multiplied by `conversion_factor` for a secondary-unit line. |
-| 7 | **Aggregate** by `product_id + warehouse_id` → `checkStock` per group | Two lines of the same product from the same shelf each pass individually but can overdraw together. See [§6](#6-aggregation-vs-validation). |
+| 7 | In the same loop, **sum the need per product** → `$baseNeeds` | Two lines of the same product each look fine alone but can take more than there is together. See [§6](#6-aggregation-vs-validation). |
 | 8 | `Order::create(...)` — header only, no total yet | The invoice number is generated inside this call. `store_id` is forced to the user's own store if they have one; only a tenant admin may pass `store_id`. |
-| 9 | **Merge** by `product_id + warehouse_id + unit_type` → `$mergedItems` | Collapses duplicate lines into one row so the invoice reads "Product A × 5" instead of two lines. `unit_type` is in the key so a "3 boxes" line never merges into a "2 pieces" line — they have different unit prices. |
-| 10 | Per merged line: insert `order_item`, `deductStock(...)`, accumulate `$totalAmount` | `$totalAmount` is summed from the *persisted* item (`unit_price × quantity`) so it matches what the invoice will render. |
-| 11 | `$balanceBefore = getBalance(...)`; `$creditAvailable = max(0, -$balanceBefore)` | A negative balance means the customer is in credit. Read **before** the charge is posted. |
+| 9 | **Merge** lines with the same product, unit, conversion factor and price → `$mergedItems` | Collapses duplicate lines into one row so the invoice reads "Product A × 5" instead of two lines. A "3 boxes" line never merges into a "2 pieces" line, and a line with a typed price keeps its own row. |
+| 10 | `StockFulfillmentService::fulfill(...)` | Locks the stock rows, then the products. If the shelf is short it refills it from the same store's storage; if that isn't enough either, 422. Then it takes every need from the shelf. Returns each product's cost, read under the lock. See [§5.6](#56-inventory). |
+| 11 | Per merged line: insert `order_item`, accumulate `$totalAmount`. Then `$creditAvailable = max(0, -getBalance(...))` | The total is summed from the *persisted* item (`unit_price × quantity`) so it matches what the invoice will render. A negative balance means the customer is in credit, and it's read **before** the charge is posted. A walk-in never has credit. |
 | 12 | If `manual_total` is set: `$discount = 0`, `$chargeAmount = manual_total`. Otherwise `$discount = resolveDiscount(...)`, `$chargeAmount = total − discount` | `manual_total` is a deliberate merchant escape hatch (ADR-004) — the owner overrides the computed number at the till. It is not validated against the item math, and it replaces the discount rather than stacking with it. |
 | 13 | `$order->update(['discount' => ..., 'manual_total' => ..., 'total' => $chargeAmount])` | The only place a sale's total is written. It never changes after this. |
 | 14 | `chargeOrder(...)` → `ORDER_CHARGE` ledger entry | The ledger is what balances are computed from. `orders.total` is a performance cache of this number. |
 | 15 | If credit was available: create a `Payment` with `method='credit'`, `is_auto_reversible=true`, then post **both** `PAYMENT` and `CREDIT_CONSUMED` | Two entries because they answer two questions: `PAYMENT` reduces what's owed on this order; `CREDIT_CONSUMED` records that the credit pot shrank. Without the second, `getCreditBalance()` would still show the credit as available. |
-| 16 | If `pay_immediately`: create a cash `Payment` for `chargeAmount − applyAmount` and post `PAYMENT` | This is the Quick Sale path. Inside the same transaction, so payment failure rolls back the order. |
+| 16 | If `pay_immediately`: create a receipt and its `Payment` for `chargeAmount − applyAmount`, and post `PAYMENT` | This is the Quick Sale path. Inside the same transaction, so payment failure rolls back the order. |
 
 **What happens if something fails**: any exception rolls the whole transaction back — no order, no
-items, no stock movement, no ledger entry. `checkStock` throws an `HttpResponseException` carrying a
-422 with a localized "insufficient stock for {product} in {warehouse}, {available} available"
-message. `OrderController::store` catches `ValidationException` and flattens it into a single 422
+items, no stock movement, no ledger entry. When the store can't cover a product, `fulfill` throws an
+`HttpResponseException` carrying a 422 whose localized message names the product, how much is needed,
+and how much is on the shelf and in storage. `OrderController::store` catches `ValidationException` and flattens it into a single 422
 message string.
 
 **What must succeed or fail together** — all of it. There is no partial order.
@@ -703,33 +704,43 @@ replaying the log. So MultiDukkan is *state-with-an-audit-log*, not event-source
   drift. There is no reconciliation command.
 - You cannot ask "what was stock on 3 March?" without replaying the log yourself.
 
-**The five mutation paths, all in `InventoryService`:**
+**The methods that change stock, all in `InventoryService`:**
 
 | Method | Direction | Transaction type | Guard |
 |---|---|---|---|
-| `checkStock` | none (read) | none | 422 if `quantity < requested` |
-| `deductStock` | down | `SALE` (or override) | `firstOrFail` on the inventory row |
-| `restoreStock` | up | `RETURN` (or override) | `firstOrFail` |
+| `deductStock` | down | `SALE` (or override) | locks the row, 422 if there isn't enough |
+| `restoreStock` | up | `RETURN` (or override) | `firstOrFail` on the inventory row |
+| `restoreAtCost` | up | via `restoreStock` | locks the stock rows and the products, recalculates the average cost |
+| `transferStock` | between two locations | `TRANSFER_OUT` + `TRANSFER_IN` | locks both rows, 422 if there isn't enough |
 | `adjustStock` | either | `ADJUSTMENT_IN` / `ADJUSTMENT_OUT` | own 422 on over-removal; converts secondary units |
 | `setStock` | either | via `adjustStock` | computes the delta from an absolute target |
-| `ensureStockRow` | none | none | `firstOrCreate` at quantity 0 |
 
-**Concurrency**: `decrement()`/`increment()` issue atomic `SET quantity = quantity ± n` SQL, so two
-concurrent sales cannot lose an update. But `checkStock` and `deductStock` are **separate
-statements with no row lock between them** ⚠️ — two simultaneous orders can both pass the check.
-The `unsignedInteger` column is the final backstop (the second decrement errors rather than going
-negative). See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #4.
+`ensureStockRow` only creates a missing row at quantity 0. It moves nothing.
 
-**Null-warehouse branch** (ADR-007): every stock-touching loop is wrapped in `if ($warehouseId)`.
-Note that `StoreOrderRequest` and `StoreOrderItemRequest` both mark `warehouse_id` as **required**,
-so the null branch is currently unreachable through the API for new orders. It exists for legacy
-rows and for the ADR's option to relax that rule later. 🔍
+**How a sale takes its stock** (`StockFulfillmentService::fulfill`). Example: the shelf has 4, storage
+has 10, and the sale needs 6.
+
+1. Lock the stock rows of the shelf and the store's storage, then the products.
+2. The shelf is short by 2, and storage can cover it. If it couldn't: 422, nothing is written.
+3. Move 2 from storage to the shelf, as a completed replenishment transfer linked to the order.
+4. Take 6 from the shelf. The shelf now has 0 and storage has 8.
+
+**Concurrency**: the rows are locked *before* they are checked. When two sales want the last piece,
+the second one waits, reads the new quantity and gets a clean 422. The flows that lock stock use the
+same order (stock rows by id, then products by id), so they wait for each other instead of
+deadlocking. A manual adjustment (`adjustStock`) doesn't lock: there the `unsignedInteger` column is
+the last line of defence.
+
+**The location is never null, and never chosen by the seller**: `StoreOrderRequest` refuses
+`warehouse_id`, and every line is sold from the store's shelf
+([ADR-010](01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md)). A purchase is
+different: the user picks where the goods arrive, and it's required.
 
 ---
 
 ## 6. Aggregation vs validation
 
-You will hit `$aggregated = []` in `OrderService::createOrderAttempt` and wonder what it is. These
+You will hit `$baseNeeds = []` in `OrderService::createOrderAttempt` and wonder what it is. These
 are **five different concepts** that all get lazily called "validation". They are not the same thing
 and they happen in a specific order for a reason.
 
@@ -740,7 +751,7 @@ and they happen in a specific order for a reason.
 | **Input / schema validation** | "Is this even a well-formed request?" | `StoreOrderRequest::rules()` | 422 with field errors |
 | **Existence checks** | "Do these IDs point at real rows I'm allowed to see?" | `exists:` rules + `BelongsToTenant`, re-checked in the service by `whereIn` + count comparison | 422 (request) or 404 (service) |
 | **Authorization** | "Is *this user* allowed to do this at all?" | `$this->authorize(...)` → Policy | 403 |
-| **Aggregation** | "How much of this product am I really taking off this shelf?" | `OrderService`, `$aggregated` | never fails — it's arithmetic |
+| **Aggregation** | "How much of this product am I really taking off the shelf?" | `OrderService`, `$baseNeeds` | never fails — it's arithmetic |
 | **Business validation** | "Does the shop's state permit this?" (enough stock, invoice not final, not already paid) | Services: `StockFulfillmentService::fulfill`, `OrderService::updateOrder`, payment guards | 422 |
 
 ### What aggregation actually is
@@ -748,9 +759,9 @@ and they happen in a specific order for a reason.
 Combining logically-identical lines into one before doing arithmetic on them.
 
 ```
-Input:                          Aggregated for stock check:
-  Product A, warehouse 1, 2      →   Product A, warehouse 1, 5
-  Product A, warehouse 1, 3
+Input:               What the sale needs:
+  Product A, 2    →    Product A, 5
+  Product A, 3
 ```
 
 ### Why aggregation must happen *before* the stock check
@@ -760,17 +771,15 @@ If you check each line independently against 4 units of stock:
 ```
 line 1: need 2, have 4  → OK
 line 2: need 3, have 4  → OK      ← still 4, nothing deducted yet
-total taken: 5 from a shelf holding 4.   ✗
+total taken: 5 from a store holding 4.   ✗
 ```
 
-Aggregating first turns that into `need 5, have 4 → 422`. This is exactly what the code comment
-says: *"Stock is checked per product+warehouse, not per line: two lines for the same product each
-pass on their own but can overdraw the shelf together."* ✅
+Aggregating first turns that into `need 5, have 4 → 422`.
 
 ### Why validation still happens after aggregation
 
-Aggregation only fixes *double-counting*. It does not tell you whether the total is affordable —
-`checkStock` still has to run, once per aggregate group.
+Aggregation only fixes *double-counting*. It does not tell you whether the store has enough:
+`fulfill` still has to check, once per product.
 
 ### The subtlety that trips people up: there are TWO groupings
 
@@ -778,12 +787,11 @@ Aggregation only fixes *double-counting*. It does not tell you whether the total
 
 | Map | Key | Used for | Why this key |
 |---|---|---|---|
-| `$aggregated` | `product_id + warehouse_id` | **stock checking only** | Stock doesn't care what unit you ordered in — it's all base units on one shelf. |
-| `$mergedItems` | `product_id + warehouse_id + unit_type` | **row creation + stock deduction** | Two lines with different `unit_type` have different `unit_price`; merging them would corrupt the invoice. |
+| `$baseNeeds` | product | **stock** (checking and taking it) | Stock doesn't care what unit you ordered in — it's all base units on one shelf. |
+| `$mergedItems` | product + unit + conversion factor + price | **the invoice rows** | Two lines with a different unit or price are different lines on paper; merging them would corrupt the invoice. |
 
-So "2 boxes + 3 pieces of Product A from warehouse 1" is **one** stock check (for
-`2×12 + 3 = 27` base units) but **two** order-item rows. That is correct and deliberate — the
-inline comment on line 195 says as much. ✅
+So "2 boxes + 3 pieces of Product A" is **one** need (`2×12 + 3 = 27` base units) but **two**
+order-item rows. That is correct and deliberate.
 
 ### Where each check happens, in execution order
 
@@ -791,12 +799,15 @@ inline comment on line 195 says as much. ✅
 1. Middleware        auth:sanctum, throttle, SetLocale, SetTimezone
 2. FormRequest       shape + type + range + tenant-ownership of every foreign ID
 3. Controller        $this->authorize(...)  → Policy → 403
+   --- DB::transaction starts ---
 4. Service           re-load entities tenant-scoped, count-check (404)
-5. Service           normalise units + prices
-6. Service           AGGREGATE
-7. Service           business validation (checkStock) → 422
-8. Service           writes, inside DB::transaction
+5. Service           normalise units + prices, AGGREGATE per product
+6. Service           write the order header
+7. Service           fulfill: lock, business validation → 422, move the stock
+8. Service           write the lines, the total, the ledger and the payments
 ```
+
+Step 7 can refuse after the header was already written. That's safe: the whole transaction is undone.
 
 Note step 4: the service **re-verifies** what the FormRequest already checked. That is intentional
 defence in depth — a service can be called from somewhere without a FormRequest in front of it.
@@ -809,7 +820,7 @@ Only functions that move money, move stock, or enforce isolation. Everything els
 
 ---
 
-### `OrderService::createOrderAttempt(array $data): Order`
+### `OrderService::createOrderAttempt(array $data, bool $customerIsWalkIn): Order`
 
 **One sentence.** Turns a validated cart into a persisted sale: order, items, stock movements, ledger
 charge, and any automatic payments — atomically.
@@ -824,7 +835,7 @@ across a controller would mean every caller re-implements the ordering and the t
 and one of them would eventually get it wrong.
 
 **Inputs.** `$data` from `StoreOrderRequest::validated()`: `customer_id`, `items[]` (each
-`product_id`, `warehouse_id`, `quantity`, optional `unit_type`, optional `unit_price`), `order_date`
+`product_id`, `quantity`, optional `unit_type`, optional `unit_price`), `order_date`
 (required, must not be in the shop's future), optional `store_id` (admin only), `notes`, `discount`,
 `manual_total`, `pay_immediately`, `payment_method`.
 
@@ -835,10 +846,12 @@ and one of them would eventually get it wrong.
 **Side effects.**
 - `orders` INSERT + UPDATE (total)
 - `order_items` INSERT × N
-- `inventory` UPDATE × N, `inventory_transactions` INSERT × N (one `batch_id`)
+- `inventory` UPDATE and `inventory_transactions` INSERT, one per product (one `batch_id`)
+- if the shelf was short: a `stock_transfers` row per storage used, with its items and their own
+  inventory changes
 - `ledger_entries` INSERT: `ORDER_CHARGE`, plus `PAYMENT`+`CREDIT_CONSUMED` if credit applied, plus
   `PAYMENT` if `pay_immediately`
-- `payments` INSERT × 0–2
+- `payments` INSERT × 0–2, `customer_receipts` INSERT if `pay_immediately`
 - `audit_logs`: **none for creation** — `OrderObserver::updated` deliberately returns early when
   `wasRecentlyCreated` is true, because the `ORDER_CHARGE` ledger entry already owns that moment.
 
@@ -848,10 +861,10 @@ and one of them would eventually get it wrong.
 - every stock movement has a matching `inventory_transactions` row
 - `tenant_id` on everything written == the acting user's tenant
 
-**Failure behaviour.** Full rollback. `checkStock` → 422. Unknown product → 404. Invoice collision →
+**Failure behaviour.** Full rollback. Not enough stock → 422. Unknown product → 404. Invoice collision →
 retried up to 3 times, then the original `QueryException` propagates (500).
 
-**Related.** Called by `OrderController::store`. Calls `InventoryService::checkStock`/`deductStock`,
+**Related.** Called by `OrderController::store`. Calls `StockFulfillmentService::fulfill`,
 `LedgerService::getBalance`/`chargeOrder`/`applyAmount`/`consumeCredit`. Mirror image:
 `cancelOrder`.
 

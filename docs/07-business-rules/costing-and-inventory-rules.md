@@ -23,9 +23,9 @@ State (`inventory.quantity`) and history (`inventory_transactions`) move togethe
 
 | Event | Movement | Notes |
 |---|---|---|
-| Order created | deduct per warehoused line | after aggregate `checkStock` across duplicate lines (two lines of the same product+warehouse are checked as their sum — prevents passing two checks that jointly oversell) |
-| Order cancelled | restore every warehoused line | secondary converted to base via the item's product |
-| PO created | receive (increment) per warehoused line | |
+| Order created | take each product's need from the shelf, after refilling it from storage if it is short | needs are summed per product first, so two lines of one product can't take more than there is. Steps: [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md#shelf-first-fulfillment-part-4) |
+| Order cancelled | put every line back where it was taken from | in base units, using the line's own `conversion_factor` |
+| PO created | receive every line at its chosen location | |
 | PO cancelled | deduct what was received | refused when the received stock is no longer there, so it can't go below zero |
 | Manual adjust | in/out with floor check on out | requires direction + optional secondary unit |
 

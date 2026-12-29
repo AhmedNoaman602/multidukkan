@@ -28,7 +28,7 @@ These are the conventions the codebase already follows plus the gaps that keep c
 
 **Fail loudly on tenant mismatch.** Preferred: throw when a scoped lookup comes back short (`$products->count() !== $productIds->count()`). Anti-pattern: silently filtering out foreign rows — it hides both attacks and frontend bugs.
 
-**User-facing validation errors via `ValidationException::withMessages([...])`** (namespaced `Illuminate\Validation\ValidationException`). Arabic messages are acceptable where the audience is the merchant (`InventoryService::checkStock`). Anti-pattern: `throw new \ValidationException(...)` — the root-namespace class does not exist and fatals at runtime (a live instance of this exists in `PaymentService::processDirectPayment`, flagged for fix).
+**User-facing validation errors via `ValidationException::withMessages([...])`** (namespaced `Illuminate\Validation\ValidationException`). Arabic messages are acceptable where the audience is the merchant (`lang/ar/messages.php`). Anti-pattern: `throw new \ValidationException(...)` — the root-namespace class does not exist and fatals at runtime.
 
 **Services receive `User $user` as a parameter** (pattern: `PaymentService`). Anti-pattern for new code: `auth()->user()` inside services (legacy instances exist in `OrderService`/`PurchaseOrderService`).
 

@@ -126,7 +126,7 @@ Legend for the "Lifecycle" row: **Mutable** = rows are updated in normal operati
 | **Pricing** | `price` (default) + `price_a`…`price_e` (customer tiers, all nullable → fall back to `price`) |
 | **Cost** | `cost_price` — **weighted average per base unit**, maintained by `PurchaseOrderService` (ADR-008) |
 | **Units** | `unit` (base, defaults `'pcs'` via `$attributes`), `secondary_unit?`, `conversion_factor?` |
-| **Other** | `description`, `description_ar`, `description_en`, `opening_quantity` |
+| **Other** | `description`, `description_ar`, `description_en` |
 | **Indexes** | `(tenant_id, sku)` UNIQUE, `(tenant_id, name)` |
 | **Lifecycle** | Mutable |
 | **Deletion** | **Hard delete — no `SoftDeletes` trait.** Guarded by `ProductObserver::deleting` (order items, PO items incl. trashed, stock > 0) and by `order_items.product_id` RESTRICT at the DB level. `Product::booted()` deletes the product's `inventory` rows on the way out. |
@@ -260,8 +260,8 @@ but is an accident of how the column was added rather than a decision. 🔍
 | **Columns** | `quantity` **UNSIGNED INTEGER** default 0, `threshold` UNSIGNED INTEGER default 0 |
 | **Indexes** | UNIQUE `(warehouse_id, product_id)` |
 | **Lifecycle** | **Mutable — this is the one intentionally-mutable "current state" table** |
-| **Who may write it** | `InventoryService` only. ⚠️ `ProductService::createProduct` writes it directly for opening stock — the one violation. |
-| **Why unsigned** | Negative stock is impossible at the storage layer. `checkStock()` is the friendly guard; the column type is the backstop. |
+| **Who may write it** | `InventoryService` only, opening stock included. |
+| **Why unsigned** | Negative stock is impossible at the storage layer. The services check first and answer 422; the column type is the backstop. Sales, transfers and purchase cancels check under a lock, a manual adjustment doesn't. |
 | **Notes** | `threshold` drives the low-stock flag (`quantity <= threshold`). Default is 0 in the migration but `10` in `InventoryService::ensureStockRow` and `ProductService` — two different defaults for the same field. 🔍 |
 
 ---
@@ -335,7 +335,7 @@ but is an accident of how the column was added rather than a decision. 🔍
 | **Columns** | `quantity` INTEGER, `unit_type` default `'base'`, `unit_price` DECIMAL(10,2), `total` DECIMAL(10,2) |
 | **Lifecycle** | Effectively append-only (no edit endpoint) · Soft deleted |
 | ⚠️ **Contradicts ADR-005** | ADR-005 states PO items snapshot `product_name`. **They do not** — there is no `product_name` column in the migration and none in `PurchaseOrderItem::$fillable`. A PO invoice renders the product name by joining the live `products` row, so renaming a product changes historical PO invoices. Either the ADR or the schema is wrong; the schema is what ships. |
-| ⚠️ **Contradicts ADR-007** | ADR-007 states `purchase_order_items.warehouse_id` is nullable. **It is not** — `$table->foreignId('warehouse_id')->constrained()` with no `->nullable()`. The `if ($v['warehouseId'])` branch in `PurchaseOrderService` is therefore unreachable. |
+| **Location** | `warehouse_id` is required: where the goods arrive, chosen by the user. |
 | **`unit_price` semantics** | The price **as invoiced by the supplier**, in whatever unit was purchased. `cost_price` averaging divides it by `conversion_factor` first. A "box of 12 for 100" stores `100`, averages `8.33`. |
 
 ---
@@ -461,7 +461,7 @@ ledger × customer_id / created_at, products × name, customers × name / phone)
 | `inventory_transactions` | `products` | `order_items.product_name`, `.unit_price` |
 | `audit_logs` | `customers`, `suppliers` | `purchase_orders.supplier_name_snapshot` |
 | `purchase_order_items`² | `orders` (narrowly) | `expenses.created_by_name` |
-| | `payments` (`refunded_amount`) | `products.opening_quantity` |
+| | `payments` (`refunded_amount`) | |
 
 ¹ by convention, no trigger enforces it (ADR-012) · ² no edit endpoint exists, but nothing enforces it
 
@@ -514,7 +514,7 @@ and is intentionally **not** automated from this repository.
 [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) for the flows that write these tables,
 [CODEBASE_NOTES.md](CODEBASE_NOTES.md) for the ranked issue list.
 **Future improvements**: add the four missing indexes; add FK constraints or explicit documentation
-for `ledger_entries.supplier_id`; reconcile ADR-005/ADR-007 with `purchase_order_items`.
+for `ledger_entries.supplier_id`; reconcile ADR-005 with `purchase_order_items`.
 **Open questions**: should `users.email` be unique per tenant rather than globally?
 **Last review checklist**: [ ] every table in `database/migrations/` appears here, [ ] FK behaviours
 match the migrations, [ ] index list current. Last reviewed: 2026-08-30.

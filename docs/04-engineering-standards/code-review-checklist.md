@@ -183,9 +183,9 @@ Run this before **every pull request merge** and before accepting **every AI-gen
   *Mistake*: handling only `unit_type = 'base'` in new stock code; removing the `&& $product->conversion_factor` null guard.
   *Verify*: does the changed code path receive a `unit_type`? Is the secondary branch present and guarded?
 
-- [ ] **Both stock-movement branches handled: warehoused (check → move → log) and null-warehouse (skip entirely).**
-  *Why*: [ADR-007](../01-architecture/decisions/ADR-007-nullable-warehouse-on-line-items.md) — null warehouse is a first-class case, not an edge.
-  *Verify*: what happens in the new code when `warehouse_id` is null?
+- [ ] **A sale takes stock only through `StockFulfillmentService::fulfill`, and stock rows are locked before they are checked.**
+  *Why*: [ADR-010](../01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md) — every line is sold from the store's shelf, refilled from its storage. Checking before locking lets two sales take the same last piece.
+  *Verify*: does any request let the client choose the location of a sale? Is the quantity read under the lock?
 
 - [ ] **Established allocation conventions respected: FIFO everywhere money distributes; credit auto-consumes before cash at order creation.**
   *Why*: [financial-calculations.md](../07-business-rules/financial-calculations.md) — merchants' mental model is "oldest debt settles first"; two allocation strategies in one system is a support nightmare.

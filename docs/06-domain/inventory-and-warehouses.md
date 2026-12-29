@@ -12,7 +12,6 @@ Physical stock truth: **`inventory.quantity` is the current state; `inventory_tr
 
 | `InventoryService` method | Transaction type | Triggered by |
 |---|---|---|
-| `checkStock` | — (read/guard) | No longer called by orders (Part 4); kept until the Part 6 cleanup |
 | `deductStock` | `TYPE_SALE`; `TYPE_PURCHASE_OUT` for purchases | Sales from the shelf (via `StockFulfillmentService`); PO cancellation and supplier returns. Locks the row and returns 422 instead of going below zero |
 | `lockRows` | — | Locks a set of rows in id order before fulfillment decides anything |
 | `storeAvailability` | — (read) | `GET /inventory/availability`: shelf vs storage per product for one store, one grouped query; display only |
@@ -32,7 +31,7 @@ Purchases reuse `restoreStock`/`deductStock` but pass their own type: `PURCHASE_
 
 ## Shelf-first fulfillment (Part 4)
 
-`StockFulfillmentService::fulfill(order, location, baseNeeds, user, batchId)`, called by create order, add item and quantity increases, inside the order's transaction:
+`StockFulfillmentService::fulfill(order, location, baseNeeds, user, batchId)`, called when an order is created, inside its transaction:
 
 1. Eligible sources: the store's `storage` locations — only when the location is the shelf.
 2. Ensure a shelf row per product, then `lockRows` on the shelf + sources.
@@ -45,7 +44,7 @@ Purchases reuse `restoreStock`/`deductStock` but pass their own type: `PURCHASE_
 Manual same-store transfers (Part 3) and automatic shelf replenishment during sales (Part 4) are built; the staff request/approval flow is not. See [stock-transfers.md](stock-transfers.md).
 
 ---
-**Related documents**: [Costing & Inventory Rules](../07-business-rules/costing-and-inventory-rules.md), [ADR-007](../01-architecture/decisions/ADR-007-nullable-warehouse-on-line-items.md), [Products & Units](products-and-units.md).
-**Future improvements**: `lockForUpdate` on stock checks; low-stock alerts (pairs with Notifications roadmap).
+**Related documents**: [Costing & Inventory Rules](../07-business-rules/costing-and-inventory-rules.md), [ADR-010](../01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md), [Products & Units](products-and-units.md).
+**Future improvements**: low-stock alerts (pairs with Notifications roadmap).
 **Open questions**: should manual adjustments require a reason field for audit?
 **Last review checklist**: [ ] type table matches `InventoryTransaction` constants, [ ] invariant violations list current. Last reviewed: 2026-07-08.
