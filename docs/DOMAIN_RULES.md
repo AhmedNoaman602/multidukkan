@@ -51,9 +51,8 @@ static::addGlobalScope('tenant', … where('tenant_id', auth()->user()?->tenant_
 static::creating(fn ($m) => $m->tenant_id ??= auth()->user()?->tenant_id);
 ```
 
-**Applied to** (15 models): Order, Product, Customer, Supplier, SupplierPayment, Payment,
-LedgerEntry, Inventory, InventoryTransaction, Warehouse, Store, PurchaseOrder, Expense, Unit,
-AuditLog.
+**Applied to** every model with a `tenant_id` except `User`. To see the list: search `app/Models` for
+`ScopedToTenant`.
 
 **Critical caveat**: `currentTenantId()` returns `auth()->user()?->tenant_id`. **With no
 authenticated user, the scope silently does nothing.** That is why seeders, migrations and console
@@ -73,7 +72,7 @@ Any foreign ID arriving in a request body is checked, not trusted:
 'customer_id' => ['required', 'exists:customers,id', new BelongsToTenant(Customer::class, $tenantId)],
 ```
 
-Used in: `StoreOrderRequest`, `StoreOrderItemRequest`, `StorePurchaseOrderRequest`,
+Used in: `StoreOrderRequest`, `StorePurchaseOrderRequest`,
 `StoreProductRequest`, `UpdateProductRequest`, `StoreInventoryRequest`, `AutoPaymentRequest` and
 others. Failure is a 422, so the caller can't distinguish "doesn't exist" from "isn't yours".
 
@@ -134,7 +133,7 @@ undone and replaced through its receipt
 cancelled.
 
 **Every correction appends.** Corrections are new rows: `REVERSAL`, `RECEIPT_REVERSAL`, `REFUND`,
-`CREDIT_APPLY`, `SUPPLIER_PAYMENT_REVERSAL`, `PURCHASE_REVERSAL`.
+`CREDIT_APPLY`, `SUPPLIER_PAYMENT_REVERSAL`, `SUPPLIER_RECEIPT_REVERSAL`, `PURCHASE_REVERSAL`.
 
 ⚠️ Enforcement is by convention only. There is no DB trigger, no model `updating` guard, nothing
 stopping `LedgerEntry::where(...)->delete()`. The test
@@ -154,11 +153,13 @@ does not prove the invariant at the model layer.
 | `PURCHASE_CHARGE` | supplier debit | `PurchaseOrderService::createPurchaseOrder` |
 | `PURCHASE_REVERSAL` | supplier credit | `PurchaseOrderService::cancelPurchaseOrder` |
 | `SUPPLIER_PAYMENT` | supplier credit | `SupplierPaymentService` |
-| `SUPPLIER_PAYMENT_REVERSAL` | supplier debit | `SupplierPaymentService::reversePayment` |
+| `SUPPLIER_PAYMENT_REVERSAL` | supplier debit | `SupplierPaymentService::cancelReceipt` |
 
-⚠️ **`LedgerEntry::TYPES` is stale dead code.** The const lists 8 types, missing `REFUND` and
-`SUPPLIER_PAYMENT_REVERSAL`. It is referenced nowhere in `app/` or `tests/`. The DB enum (widened by
-two later migrations) is the real list.
+These are the main ones. The full list, with credit, returns and corrections, is in
+[ledger.md](06-domain/ledger.md#supplier-entries).
+
+⚠️ **`LedgerEntry::TYPES` is not the full list.** Only a test factory reads it. The DB enum, widened
+by later migrations, is the real one.
 
 ### Two schemas in one table
 
@@ -179,11 +180,13 @@ you're writing for.
 
 1. `orders.total` == the amount on that order's `ORDER_CHARGE` entry, always.
 2. `getBalance()` and `getBalancesForCustomers()` must return the same number for the same customer.
-   ⚠️ They duplicate the type lists in two places and will drift silently if only one is edited.
+   Both read the same two lists: `CUSTOMER_DEBIT_TYPES` and `CUSTOMER_CREDIT_TYPES`.
 3. A customer's balance is never stored on `customers`.
-4. `getCreditBalance()` = `CREDIT_APPLY − CREDIT_CONSUMED`, floored at 0.
+4. `getCreditBalance()` = `CREDIT_APPLY` (replaced receipts skipped) `− CREDIT_CONSUMED − CREDIT_PAYOUT`,
+   floored at 0.
 5. `SUM(refunded_amount) <= amount` on every payment.
-6. Credit payments (`is_auto_reversible = true`) are never cash-refundable.
+6. Payments that are not cash (`counts_as_cash = false`: store credit, return offsets) are never
+   cash-refundable.
 
 ---
 
@@ -215,17 +218,14 @@ That row in the divergence table should be updated.
 
 ### Invariants
 
-1. `inventory.quantity >= 0` — enforced by `unsignedInteger` at the DB level, and by `checkStock`
-   / `adjustStock`'s own guard at the application level.
+1. `inventory.quantity >= 0` — enforced by `unsignedInteger` at the DB level, and by
+   the checks in `InventoryService` and `StockFulfillmentService` before it.
 2. One `inventory` row per `(warehouse_id, product_id)` — UNIQUE constraint.
 3. **Stock is stored in base units, always.** Every caller converts by `conversion_factor` before
    calling `InventoryService`.
-   `OrderService::adjustItem` converts its delta too (fixed — [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #1).
-4. Every quantity change has a matching transaction row.
-   ⚠️ **Broken in `ProductService::createProduct`** — opening stock writes `inventory` directly.
-   See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #6.
-5. `deductStock`/`restoreStock` never create an inventory row (`firstOrFail`). Only `ensureStockRow`
-   and `setStock` may.
+4. Every quantity change has a matching transaction row, opening stock included.
+5. `deductStock`/`restoreStock` never create an inventory row (`firstOrFail`). Only `ensureStockRow`,
+   `ensureStockRows` and `setStock` may.
 
 ---
 
@@ -236,8 +236,8 @@ drift.**
 
 | Value | Stored? | Where it lives / is computed | Why |
 |---|---|---|---|
-| `orders.total` | **Stored** | Written at creation; after that only `LedgerService::adjustOrderCharge` | ADR-004. Every list, report and unpaid query needs it; recomputing `SUM(unit_price × quantity)` everywhere fought the #1 requirement (speed). Also `manual_total` can't be derived at all. |
-| `orders.manual_total` | **Stored**, nullable | `OrderService::createOrder` / `updateOrder`; cleared by any discount or item edit | Records that the owner overrode the charge. Mutually exclusive with `discount` (which is `0` while it's set). |
+| `orders.total` | **Stored** | Written once at creation, never changed | ADR-004. Every list, report and unpaid query needs it; recomputing `SUM(unit_price × quantity)` everywhere fought the #1 requirement (speed). Also `manual_total` can't be derived at all. |
+| `orders.manual_total` | **Stored**, nullable | `OrderService::createOrder` only | Records that the owner overrode the charge. Mutually exclusive with `discount` (which is `0` while it's set). |
 | Order **status** | **Derived** | `OrderResource::resolveStatus()` from `settledAmount() >= total` | A stored status is a cache of two other numbers and will disagree with them the first time a payment is refunded. |
 | Customer **balance** | **Derived** | `LedgerService::getBalance()` | ADR-003. |
 | Customer **credit** | **Derived** | `LedgerService::getCreditBalance()` | Same. |
@@ -250,17 +250,16 @@ drift.**
 
 ### What prevents duplicated sources of truth
 
-- **The write funnel**: `orders.total` has exactly two writers, and one of them (`adjustOrderCharge`)
-  updates the ledger in the same call.
+- **Written once**: `orders.total` and its `ORDER_CHARGE` entry are written together when the invoice is
+  created. Nothing changes either of them later, so they can't drift apart.
 - **The ledger rule**: any balance question goes through `LedgerService`. A controller computing
   `total − payments` is the founding sin of this codebase and is called out by name in ADR-003.
 - **Snapshots don't re-join**: an invoice renders `order_items.product_name`, never
   `$item->product->name`. Editing a product must not change last March's invoice.
 
-⚠️ **`manual_total` and `discount` are mutually exclusive.** Setting `manual_total` (on create or
-`PATCH /orders/{o}`) zeroes the discount and charges exactly that amount. A later discount, added
-item, or adjusted item clears `manual_total` to `null` and recomputes `SUM(unit_price × quantity) −
-discount`. Tested in `ManualTotalTest` and `test_manual_total_does_not_survive_a_later_item_edit`.
+⚠️ **`manual_total` and `discount` are mutually exclusive.** Setting `manual_total` when creating
+the invoice zeroes the discount and charges exactly that amount. Neither can change after saving: the
+invoice is final. Tested in `ManualTotalTest`.
 
 ---
 
@@ -277,8 +276,8 @@ Three code paths implement the same policy:
 
 | Path | Trigger | Order source |
 |---|---|---|
-| `processAutoPayment` | `POST /payments/auto` (no order named) | `Order::whereUnpaid()->orderBy('created_at','asc')->lockForUpdate()` |
-| `applyFifo` | overpayment on `POST /payments` | same, excluding the order just paid |
+| `processAutoPayment` | `POST /payments/auto` (no order named) | `LedgerService::allocateOldestFirst`: unpaid orders by `created_at`, then `id`, locked |
+| `processDirectPayment` | overpayment on `POST /payments` | same, excluding the order just paid |
 | `issueRefund` (order mode) | `POST /customers/{id}/refund` with `order_id` | `Payment::cashOnly()->orderBy('id','asc')->lockForUpdate()` |
 
 Per order: `applyAmount = min(remaining, orderTotal − alreadyPaid)`. Each allocation writes a
@@ -287,21 +286,21 @@ Per order: `applyAmount = min(remaining, orderTotal − alreadyPaid)`. Each allo
 `whereUnpaid()` is a raw-SQL scope on `Order`:
 ```sql
 total > (SELECT COALESCE(SUM(amount - COALESCE(refunded_amount,0)),0)
-         FROM payments WHERE payments.order_id = orders.id)
+         FROM payments WHERE payments.order_id = orders.id
+                         AND payments.deleted_at IS NULL)
 ```
 
 **Two things worth noticing:**
 - 🔍 FIFO orders by **`created_at`**, not `order_date`. A backdated order does not jump the queue.
-- ✅ `whereUnpaid()` counts *all* payments including store credit; the order list's "unpaid amount"
-  statistic in `OrderController::index` uses `cashOnly()`. Those are two different definitions of
-  unpaid, in the same feature. See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #8.
+- ✅ `whereUnpaid()` counts *all* payments including store credit, and so does the order list's "unpaid
+  amount" (`LedgerService::orderPaymentTotals`).
 
 ### Supplier payments follow the same policy, different code
 
-`SupplierPaymentService::processSupplierPayment` — direct-to-PO if `purchase_order_id` is given,
-otherwise FIFO across `PurchaseOrder::whereUnpaid()` oldest first. It caps the payment at what's
-owed and rejects overpayment outright (no supplier credit concept). ⚠️ It uses **no
-`lockForUpdate`**, unlike the customer side.
+`SupplierPaymentService::processSupplierPayment` — the purchase named in `purchase_order_id` first,
+then the other unpaid ones, oldest `created_at` first. What is left stays as our credit with the
+supplier. The supplier row is locked first, so two payments can't both pay the same purchase.
+Correcting and cancelling: [Suppliers](06-domain/suppliers-and-purchase-orders.md#supplier-payments).
 
 ---
 
@@ -389,18 +388,19 @@ what happened. Deletion is the one operation that can destroy that.
 
 | Entity | Hard or soft? | Deletion guarded by | What must never disappear |
 |---|---|---|---|
-| **Order** | Soft (`deleted_at`) | `OrderObserver::deleting` + `cancelOrder`: blocked while unrefunded cash payments exist | Ledger entries (`ORDER_CHARGE`, `REVERSAL`), inventory movements |
-| **Purchase order** | Soft | `PurchaseOrderObserver::deleting`: blocked if any supplier payment exists | `PURCHASE_CHARGE`/`PURCHASE_REVERSAL`, stock movements |
+| **Order** | Soft (`deleted_at`) | Only through `cancelOrder`: `OrderObserver::deleting` refuses while the charge is not reversed. Blocked after a return | Ledger entries (`ORDER_CHARGE`, `REVERSAL`), inventory movements |
+| **Purchase order** | Soft | `PurchaseOrderObserver::deleting`: blocked while a payment is still on it. `cancelPurchaseOrder` also refuses after a return, or when the received stock is gone | `PURCHASE_CHARGE`/`PURCHASE_REVERSAL`, stock movements |
 | **Customer** | Soft | `CustomerObserver::deleting`: blocked if any order (incl. trashed), any payment, or non-zero balance | Their entire ledger |
-| **Supplier** | Soft | `SupplierObserver::deleting`: blocked if any PO (incl. trashed) | Supplier ledger |
+| **Supplier** | Soft | `SupplierObserver::deleting`: blocked if any PO (incl. trashed), payment or ledger entry | Supplier ledger |
 | **Expense** | Soft | none | — |
 | **Purchase order item** | Soft | — | — |
 | **Store** | **Hard** | `StoreObserver::deleting`: blocked if it's the last store, has warehouses, or has unpaid orders | ⚠️ see below |
 | **Product** | **Hard** | `ProductObserver::deleting`: blocked if it has order items, PO items (incl. trashed), or stock > 0 | ⚠️ see below |
 | **Warehouse** | **Hard** | `WarehouseController::destroy`: blocked if `quantity > 0` | ⚠️ see below |
 | **User** | **Hard** | `UserController::destroy`: can't delete self; role rules | Orders keep `created_by` via `nullOnDelete`; expenses keep `created_by_name` snapshot |
-| **Payment** | Hard, narrow | Only credit payments, only inside `cancelOrder`, only after their ledger effect is reversed | Their ledger entries remain |
-| **Supplier payment** | Hard | Only via `reversePayment`, after posting `SUPPLIER_PAYMENT_REVERSAL` | The two ledger entries remain |
+| **Payment** | Soft | Only by correcting its receipt. Cancelling an order leaves its payment rows in place | Its ledger entries |
+| **Supplier payment** | Soft | Only by correcting or cancelling its receipt, or giving credit back when its purchase is cancelled; each posts a reversal | The payment's entry and its reversal |
+| **Supplier receipt** | Soft, only when corrected | `SupplierPaymentService::editReceipt`. A cancelled receipt is not deleted | The money handed over, and what replaced it |
 | **Ledger entry** | **Never** | — | Everything |
 | **Inventory transaction** | **Never** (by application code) | — | Everything |
 | **Audit log** | **Never** | — | Everything |

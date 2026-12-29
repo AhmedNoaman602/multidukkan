@@ -10,12 +10,12 @@ One file, honestly tiered. The rule from the project's own operating philosophy:
 
 ## Now — Phase 3
 
-Auth hardening & roles (Sanctum in place; role *enforcement* pending), middleware/policies for `tenant_admin` / `store_manager` / `store_staff`, and **stock transfers** (rules pre-locked — see [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md#phase-3-preview--stock-transfers-not-built)). Definition of done includes: role-boundary feature tests, transfer atomicity tests, `docs/06-domain/stock-transfers.md` written.
+Auth hardening & roles (Sanctum in place; role *enforcement* pending), middleware/policies for `tenant_admin` / `store_manager` / `store_staff`, and **stock transfers**: manual transfers and the automatic shelf refill are built, the staff request and approval step is not ([stock-transfers.md](../06-domain/stock-transfers.md)). Definition of done includes: role-boundary feature tests.
 
 ## Next (ordered, not scheduled)
 
-1. **Hardening pass**: the four known defects in the [AI guide](../09-ai-collaboration/ai-collaboration-guide.md#known-open-defects-fix-only-when-asked-dont-be-surprised-by-them), token expiry policy, `lockForUpdate` on stock, reconciliation command.
-2. **Reports v2**: profit (requires cost snapshot on order items first), per-store views.
+1. **Hardening pass**: token expiry policy, reconciliation command.
+2. **Reports v2**: per-store views (profit is built, from the cost saved on each invoice line).
 3. **Notifications**: low-stock alerts, debt reminders — first async/queue work in the project.
 
 ## Later (one line each, deliberately undesigned)

@@ -3,9 +3,9 @@
 The frontend is a **separate repository**: `multidukkan-frontend`, a sibling directory to this one.
 This guide documents it from the backend developer's point of view — enough to trace a change from
 the UI to the API and back, and to know which files to touch. It was read on 2026-08-30 at
-`../multidukkan-frontend`.
+`../multidukkan-frontend`, and corrected on 2026-12-29.
 
-That repo has its own `CLAUDE.md` (17 KB) covering its internal conventions in more depth. This
+That repo has its own `CLAUDE.md` covering its internal conventions in more depth. This
 document is the map, not the replacement.
 
 Labels: ✅ Confirmed · 🔍 Inferred · ❓ Unclear · ⚠️ Potential issue.
@@ -37,43 +37,56 @@ The only React Context in the app is `LanguageProvider` (language) and `ToastPro
 ```
 src/
 ├── api/axios.js              THE single HTTP client. Every request goes through it.
-├── App.jsx                   All routes + AuthGate + PrivateRoute.
+├── App.jsx                   All routes + AuthGate + PrivateRoute + RoleRoute.
 ├── main.jsx                  Providers: LanguageProvider → QueryClientProvider → App.
-├── components/               25 shared components + ui/ (7 Radix wrappers).
+├── components/               Shared components, plus one folder per larger screen:
+│   ├── balance/              Tables of the customer and supplier balance pages.
+│   ├── cash-sheets/          Parts of the payment sheets (customers and suppliers).
+│   ├── receipts/             Payments list, and the edit and cancel payment windows.
+│   ├── invoice/  statement/  supplier-returns/
+│   └── ui/                   Radix wrappers.
 ├── hooks/
 │   ├── useToast.jsx          ToastProvider + useToast().
-│   └── useKeyboardShortcuts.js   'n' → new order, Ctrl+K → global search.
+│   ├── useUser.js            The signed-in user, and saveUser() to change it.
+│   ├── usePages.js           One page at a time of a list the server pages.
+│   ├── useTableSearch.js     Search and pages for a list already loaded.
+│   └── useKeyboardShortcuts.js   F2 → new order, F4 → new payment sheet, Ctrl+K → global search.
 ├── i18n/
 │   ├── translate.js          Pure lookup + interpolation. No React.
 │   ├── index.jsx             LanguageProvider — owns lang, syncs <html lang/dir>.
 │   ├── useTranslation.js     The hook every component calls.
-│   ├── ar/  en/              19 namespace files each, mirrored.
-├── lib/
+│   ├── ar/  en/              One namespace file per feature, mirrored.
+├── lib/                      Plain functions, most with a *.test.js beside them (npm test).
 │   ├── format.js             formatCurrency / formatDate / formatDateTime / formatTime.
+│   ├── money.js              Rounding that matches the server.
+│   ├── permissions.js        Who may open or see what. Mirrors the server's gates and policies.
 │   ├── enums.js              Canonical backend enum values.
 │   ├── auditLog.js           Activity-feed display helpers.
 │   └── utils.js              cn() classname merger.
-└── pages/                    30 pages, one per route.
+└── pages/                    One file per page. Customer and supplier sheets share theirs,
+                              and so do their statements.
 ```
 
 **Deliberately absent**: no `services/` or `api/` module per resource, no generated API client, no
 form library, no schema validation. Pages call `api.get('/orders')` directly. 🔍 For a codebase this
-size that is a reasonable trade — the cost is that endpoint URLs are scattered across 40 files, so a
-route rename is a grep-and-replace.
+size that is a reasonable trade — the cost is that endpoint URLs are scattered across about 70 files,
+so a route rename is a grep-and-replace.
 
 ---
 
 ## 3. The API layer — `src/api/axios.js`
 
-One axios instance, one request interceptor, and that is the entire integration.
+One axios instance, one request interceptor, one response interceptor, and that is the entire
+integration.
 
 ```js
-baseURL: 'http://multidukkan.test/api'
+baseURL: import.meta.env.VITE_API_URL   // .env.development or .env.production
 withCredentials: true
 headers: { 'Content-Type': 'application/json', Accept: 'application/json' }
 ```
 
-The interceptor attaches three things to **every** request:
+The request interceptor attaches three things to **every** request, and turns Arabic digits in the
+search params into Western ones:
 
 | Header | Value | Backend consumer |
 |---|---|---|
@@ -83,12 +96,10 @@ The interceptor attaches three things to **every** request:
 
 `Accept: application/json` matters: without it Laravel returns HTML error pages instead of JSON.
 
-⚠️ **`baseURL` is hardcoded to the local Herd domain.** There is no `.env` / `import.meta.env`
-switch, so a production build needs this line edited. Worth fixing before the first deploy.
-
-⚠️ **There is no response interceptor.** A 401 from an expired token is not globally handled — only
-`AuthGate`'s `/me` call clears the token, and only on route change. Every other 401 surfaces as a
-generic toast. 🔍
+**The response interceptor handles a 401** (an expired or revoked login) from any request: it clears
+the saved session and sends the user to `/login?loggedOut=1`, where a message asks them to sign in
+again. A 401 from
+`/login` or `/register` is left alone, because there it means "wrong credentials". ✅
 
 ---
 
@@ -113,10 +124,11 @@ graph TD
 
 **`AuthGate`** does the real work, on **every route change**:
 1. `GET /me` — fresh user data, not the stale `localStorage` copy.
-2. Writes the response back to `localStorage.user`.
+2. Writes the response back to `localStorage.user`, through `saveUser()`.
 3. If `role === 'tenant_admin' && !has_store` and you're not already on an auth page → redirect to
    `/onboarding`.
-4. On failure → clear `token` and `user`.
+4. On failure → nothing here. A 401 is handled by the response interceptor; no internet or a server
+   error keeps the user signed in.
 
 The code comment explains the "fresh data" choice: an earlier version read `localStorage` and
 redirected existing admins to onboarding incorrectly. ✅
@@ -126,13 +138,24 @@ is right there and unused for this call. 🔍
 
 **Authorization in the UI**: components read
 `JSON.parse(localStorage.getItem('user') || '{}')` and branch on `user.role` / `user.store_id`.
-There is no route-level role guard. That is fine — **the backend is the authority**; the frontend only
-hides things it knows the API will refuse. Never treat a hidden button as a permission.
+Routes that not every role may open are also wrapped in **`RoleRoute`**, which sends the others to the
+dashboard. Its checks live in `src/lib/permissions.js`:
+
+| Check | Who | Routes |
+|---|---|---|
+| `canViewCostData` | owner | suppliers, supplier statements, supplier sheets, purchase orders, supplier returns |
+| `canViewReports` | owner | reports |
+| `canViewStatement` | owner, store manager | customer statements |
+| `canTransferStock` | owner, store manager | stock transfers |
+
+This only avoids a dead end — **the backend is the authority**; the frontend only hides things it
+knows the API will refuse. Never treat a hidden button as a permission.
 
 **Route shape**: every authenticated page is wrapped inline as
-`<PrivateRoute><Sidebar /><Layout><Page /></Layout></PrivateRoute>`. Four routes deliberately skip
-`Sidebar`/`Layout` because they are print targets: `/orders/:id/invoice`,
-`/purchase-orders/:id/invoice`, `/reports/print`, and `/onboarding`.
+`<PrivateRoute><Sidebar /><Layout><Page /></Layout></PrivateRoute>`. The print pages skip
+`Sidebar`/`Layout` on purpose: the two invoices (`/orders/:id/invoice`,
+`/purchase-orders/:id/invoice`), `/reports/print`, the return slips, the statements and the payment
+sheets. So does `/onboarding`.
 
 ---
 
@@ -161,14 +184,14 @@ Page mounts
 
 ### ⚠️ The pattern gap: `useMutation` is used **nowhere**
 
-26 of 30 pages use `useQuery`. **Zero** use `useMutation`. Every write is a hand-rolled
+Nearly every page reads with `useQuery`. **Zero** use `useMutation`. Every write is a hand-rolled
 `try/catch/finally` with a `saving` boolean.
 
 What that costs, concretely:
 - Loading state is manual (`const [saving, setSaving] = useState(false)`), repeated on every form.
 - No automatic retry, no optimistic updates, no rollback.
 - Cache invalidation is manual and therefore skippable.
-- The same `err.response?.data?.message || t('…failed')` expression is copy-pasted across ~30 files.
+- The same `err.response?.data?.message || t('…failed')` expression is copy-pasted across ~40 files.
 
 This is the single biggest structural improvement available on the frontend, and it is a mechanical
 refactor. It is **not** urgent — the current pattern works — but if you touch several forms in one
@@ -178,7 +201,8 @@ sitting, converting them is worth it.
 
 - **Draft persistence**: `CreateOrder.jsx` writes its in-progress cart to
   `sessionStorage['createOrderDraft']` and restores it on mount. A refresh mid-sale doesn't lose the
-  basket.
+  basket. The payment sheets do the same, with one draft for customers (`cashSheet:customers`) and
+  one for suppliers (`cashSheet:suppliers`).
 - **Remembered default store**: `localStorage['default_store_id']` — a tenant admin's last-used store
   is preselected next time.
 
@@ -232,8 +256,8 @@ Three shapes exist, and knowing which you're getting saves a lot of `console.log
 single unwrapping helper. Check the controller before assuming.
 
 **`per_page=all`** is a real backend feature on `/products` and `/inventory` (and `/suppliers`) —
-used by `CreateOrder` and `QuickSaleModal`, which need the full catalogue in memory to do
-client-side product search. ⚠️ This scales linearly with the catalogue and will be the first thing to
+used where the full catalogue is needed in memory for client-side product search: new invoice, new
+purchase, quick sale, stock transfer and the supplier pages. ⚠️ This scales linearly with the catalogue and will be the first thing to
 hurt on a large tenant.
 
 ---
@@ -248,7 +272,7 @@ Hand-rolled, ~80 lines total, and genuinely well built. **Arabic is the default.
 src/i18n/translate.js       pure: bundles, DEFAULT_LANG='ar', translate(lang, key, params)
 src/i18n/index.jsx          LanguageProvider — owns `lang`, syncs <html lang> and <html dir>
 src/i18n/useTranslation.js  const { t, lang, dir, setLang } = useTranslation()
-src/i18n/{ar,en}/*.js       19 mirrored namespace files
+src/i18n/{ar,en}/*.js       mirrored namespace files, one per feature
 ```
 
 - **Dot-path lookup**: `t('orders.payModal.success')`.
@@ -316,10 +340,21 @@ hours of every Cairo morning.
 |---|---|---|
 | `QuickSaleModal` | `POST /orders` with `pay_immediately: true` + walk-in customer | **The whole of Quick Sale.** There is no separate backend flow. |
 | `RefundModal` | `POST /customers/{id}/refund` | Chooses between payment-target and order-level refund |
-| `AddItemModal` | `POST /orders/{id}/items` | Subject to `ensureOrderIsEditable` |
 | `ExpenseModal` | `POST`/`PATCH /expenses` | |
-| `ReverseSupplierPaymentModal` | `DELETE /supplier-payments/{id}` | Full void, no partial |
+| `PaySupplierModal` | `POST /supplier-payments` | One payment to one supplier, from their balance page or a purchase in the list |
+| `EditReceiptModal` | `PATCH /receipts/{receipt}` or `PATCH /supplier-receipts/{supplierReceipt}` | Corrects a customer or a supplier payment; `components/receipts/kinds.js` holds what differs |
+| `CancelSupplierPaymentModal` | `DELETE /supplier-receipts/{supplierReceipt}` | The whole payment, no partial. Suppliers only |
 | `AuditLogDrawer` | `GET /audit-log/inventory-batches/{batchId}` | Expands a batched activity row |
+
+**Payment sheets** — many payments saved together, for customers or for suppliers. Both use the same
+four pages; `components/cash-sheets/kinds.js` holds what differs. Supplier sheets are for the owner
+only.
+
+| Page | Route | Endpoint |
+|---|---|---|
+| `CashSheet` (new sheet) | `/cash-sheets/create`, `/supplier-sheets/create` | `POST /cash-sheets`, `POST /supplier-sheets` |
+| `CashSheets` (list) | `/cash-sheets`, `/supplier-sheets` | `GET` on the same paths |
+| `CashSheetDetail`, `CashSheetPrint` | `/cash-sheets/:id`, `/supplier-sheets/:id`, and `/print` | `GET /cash-sheets/{id}`, `GET /supplier-sheets/{id}` |
 
 **Search inputs** — `ProductSearchInput`, `CustomerSearchInput`, `SupplierSearchInput`,
 `OrderSearchInput` (client-side over preloaded lists), `SearchInput` (debounced server search),
@@ -341,15 +376,13 @@ src/pages/Orders.jsx
       ↓ backend
 routes/api.php                  → OrderController@index
 app/Http/Controllers/…/OrderController::index
-  → $totalRevenue = sum('total')
-  → $paidAmount   = Payment::…->cashOnly()->sum(amount - refunded_amount)
-  → $unpaidAmount = $totalRevenue - $paidAmount
+  → LedgerService::orderPaymentTotals($orders)['unpaid']
+      = per order: total − (payments − refunds), never below 0
 ```
 
-The bug is in the controller, and it is real: `cashOnly()` excludes store-credit payments, so an
-order settled with credit still counts as unpaid in that statistic — while `Order::whereUnpaid()`
-(used by the dashboard) counts credit payments. Two definitions of "unpaid" in one feature. See
-[CODEBASE_NOTES.md](CODEBASE_NOTES.md) #8. **The fix belongs in the backend, not in `Orders.jsx`.**
+This was a real bug: the controller did its own math and left out payments made from store credit, so
+an order settled with credit still counted as unpaid. The fix went into `LedgerService`, not into
+`Orders.jsx`. See [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #8.
 
 That is the general lesson: when a number looks wrong, follow it to the controller or service. The
 frontend renders numbers; it should never compute them.
@@ -378,10 +411,9 @@ frontend renders numbers; it should never compute them.
 **Related documents**: [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) §5 for the backend flows behind
 these pages, §8 for the full timezone model; [CODEBASE_NOTES.md](CODEBASE_NOTES.md) for the ranked
 issue list; `../multidukkan-frontend/CLAUDE.md` for that repo's own conventions.
-**Future improvements**: move `baseURL` to an env var before deploying; add a response interceptor
-for global 401 handling; convert writes to `useMutation`; cache `/me`.
+**Future improvements**: convert writes to `useMutation`; cache `/me`.
 **Open questions**: should the frontend guide live here or in `multidukkan-frontend`?
 [README.md](README.md) currently answers "the frontend repo, with stubs here" — this document is a
 deliberate exception, because a backend developer tracing a bug needs it on this side.
 **Last review checklist**: [ ] route list matches `App.jsx`, [ ] response-shape table matches the
-controllers, [ ] i18n namespace list current. Last reviewed: 2026-08-30.
+controllers, [ ] role table matches `permissions.js`. Last full review: 2026-08-30.

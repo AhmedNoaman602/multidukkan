@@ -8,7 +8,7 @@ use App\Http\Requests\StoreSupplierRequest;
 use App\Http\Requests\UpdateSupplierRequest;
 use App\Models\Supplier;
 use App\Models\Product;
-use App\Models\SupplierPayment;
+use App\Models\PurchaseOrder;
 use App\Http\Resources\SupplierResource;
 use App\Http\Resources\SupplierLookupResource;
 use App\Http\Resources\PurchaseOrderResource; 
@@ -183,33 +183,28 @@ class SupplierController extends Controller
 
     $totalStock = $products->sum(fn($p) => $p->inventories->sum('quantity'));
 
-    $payments = SupplierPayment::where('tenant_id', $tenantId)
-        ->where('supplier_id', $supplier->id)
-        ->with('purchaseOrder:id,invoice_number')
-        ->orderByDesc('paid_at')
+    $lost = $ledger->purchasesLostToCorrections($tenantId, $supplier->id);
+
+    $purchaseOrders = $supplier->purchaseOrders()
+        ->with(['supplier', 'items.product', 'items.warehouse', 'supplierPayments'])
+        ->orderByDesc('created_at')
         ->get()
-        ->map(fn($p) => [
-            'id'                => $p->id,
-            'amount'            => $p->amount,
-            'method'            => $p->method,
-            'paid_at'           => $p->paid_at,
-            'invoice_number'    => $p->purchaseOrder?->invoice_number ?? '—',
-            'purchase_order_id' => $p->purchase_order_id,
-        ]);
+        ->each(function (PurchaseOrder $order) use ($lost) {
+            $total = (float) $order->total;
+            $paid  = round((float) $order->supplierPayments->sum('amount'), 2);
+
+            $order->setAttribute('unpaid_after_correction', $paid < $total && round($paid + ($lost[$order->id] ?? 0), 2) >= $total);
+        });
 
     return response()->json([
         'supplier_id'     => $supplier->id,
         'supplier_name'   => $supplier->name,
         'balance'         => $ledger->getSupplierBalance($tenantId, $supplier->id),
         'available_credit' => $ledger->supplierAvailableCredit($tenantId, $supplier->id),
-        'purchase_orders' => PurchaseOrderResource::collection($supplier->purchaseOrders()
-        ->with(['items', 'items.product', 'supplierPayments'])
-        ->orderByDesc('created_at')
-        ->get()),
+        'purchase_orders' => PurchaseOrderResource::collection($purchaseOrders),
         'total_products' => $productsResource->count(),
         'total_stock' => $totalStock,
         'products' => $productsResource,
-        'payments' => $payments,
         'returns'  => SupplierReturnResource::collection(
             $supplier->supplierReturns()->with('purchaseOrder:id,invoice_number')->orderByDesc('id')->get()
         ),

@@ -7,6 +7,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use App\Models\Supplier;
 use App\Models\PurchaseOrder;
 use App\Rules\BelongsToTenant;
+use App\Rules\PaymentDate;
 
 class StoreSupplierPaymentRequest extends FormRequest
 {
@@ -16,6 +17,12 @@ class StoreSupplierPaymentRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    protected function prepareForValidation(): void
+    {
+        $key = $this->header('Idempotency-Key');
+        $this->merge(['idempotency_key' => $key === '' ? null : $key]);
     }
 
     /**
@@ -32,7 +39,8 @@ class StoreSupplierPaymentRequest extends FormRequest
             'purchase_order_id' => ['nullable', 'integer', new BelongsToTenant(PurchaseOrder::class, $tenantId)],
             'amount' => ['required', 'numeric', 'min:0.01', 'max:99999999.99', 'decimal:0,2'],
             'method' => ['required', 'in:cash,bank_transfer,instapay,vodafone_cash,orange_cash,check'],
-            'paid_at' => ['nullable', 'date'],
+            'paid_on' => ['bail', 'nullable', 'date_format:Y-m-d', new PaymentDate(auth()->user())],
+            'idempotency_key' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_-]+$/'],
         ];
     }
 }

@@ -12,16 +12,15 @@ Physical stock truth: **`inventory.quantity` is the current state; `inventory_tr
 
 | `InventoryService` method | Transaction type | Triggered by |
 |---|---|---|
-| `checkStock` | — (read/guard) | No longer called by orders (Part 4); kept until the Part 6 cleanup |
-| `deductStock` | `TYPE_SALE` | Sales from the shelf (via `StockFulfillmentService`); PO cancellation. Locks the row and returns 422 instead of going below zero |
+| `deductStock` | `TYPE_SALE`; `TYPE_PURCHASE_OUT` for purchases | Sales from the shelf (via `StockFulfillmentService`); PO cancellation and supplier returns. Locks the row and returns 422 instead of going below zero |
 | `lockRows` | — | Locks a set of rows in id order before fulfillment decides anything |
 | `storeAvailability` | — (read) | `GET /inventory/availability`: shelf vs storage per product for one store, one grouped query; display only |
-| `restoreStock` | `TYPE_RETURN` | Order cancel / qty reduction; **also PO receiving** (quirk below) |
+| `restoreStock` | `TYPE_RETURN`; `TYPE_PURCHASE_IN` for purchases | PO receiving; order cancel and customer returns call it through `restoreAtCost` |
 | `restoreAtCost` | `TYPE_CUSTOMER_RETURN` (customer returns) | A customer return puts each line back at the location it was sold from, at today's average cost — see [returns.md](../07-business-rules/returns.md). Also used by order cancel with its default type |
 | `adjustStock` | `TYPE_ADJUSTMENT_IN` / `_OUT` | Manual `POST /inventory/{i}/adjust`; handles secondary-unit conversion itself; blocks negative result |
 | `transferStock` | `TYPE_TRANSFER_OUT` + `TYPE_TRANSFER_IN` | Stock transfers between two locations of one store — see [stock-transfers.md](stock-transfers.md); locks both rows, blocks negative result |
 
-**Semantic quirk (accepted for now)**: purchase orders reuse `restoreStock`/`deductStock`, so PO receipts log as `RETURN` and PO cancellations log as `SALE`. The `reference_type = PurchaseOrder::class` disambiguates, but any report that reads transaction types as business meaning must join the reference. A `TYPE_PURCHASE`/`TYPE_PURCHASE_REVERSAL` pair would be more honest — candidate cleanup.
+Purchases reuse `restoreStock`/`deductStock` but pass their own type: `PURCHASE_IN` when goods arrive, `PURCHASE_OUT` when the purchase is cancelled or goods go back to the supplier. `reference_type` tells those two apart. Rows written before these types existed say `RETURN` and `SALE`.
 
 ## Invariants
 
@@ -32,7 +31,7 @@ Physical stock truth: **`inventory.quantity` is the current state; `inventory_tr
 
 ## Shelf-first fulfillment (Part 4)
 
-`StockFulfillmentService::fulfill(order, location, baseNeeds, user, batchId)`, called by create order, add item and quantity increases, inside the order's transaction:
+`StockFulfillmentService::fulfill(order, location, baseNeeds, user, batchId)`, called when an order is created, inside its transaction:
 
 1. Eligible sources: the store's `storage` locations — only when the location is the shelf.
 2. Ensure a shelf row per product, then `lockRows` on the shelf + sources.
@@ -45,7 +44,7 @@ Physical stock truth: **`inventory.quantity` is the current state; `inventory_tr
 Manual same-store transfers (Part 3) and automatic shelf replenishment during sales (Part 4) are built; the staff request/approval flow is not. See [stock-transfers.md](stock-transfers.md).
 
 ---
-**Related documents**: [Costing & Inventory Rules](../07-business-rules/costing-and-inventory-rules.md), [ADR-007](../01-architecture/decisions/ADR-007-nullable-warehouse-on-line-items.md), [Products & Units](products-and-units.md).
-**Future improvements**: dedicated PURCHASE transaction types; `lockForUpdate` on stock checks; low-stock alerts (pairs with Notifications roadmap).
+**Related documents**: [Costing & Inventory Rules](../07-business-rules/costing-and-inventory-rules.md), [ADR-010](../01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md), [Products & Units](products-and-units.md).
+**Future improvements**: low-stock alerts (pairs with Notifications roadmap).
 **Open questions**: should manual adjustments require a reason field for audit?
 **Last review checklist**: [ ] type table matches `InventoryTransaction` constants, [ ] invariant violations list current. Last reviewed: 2026-07-08.

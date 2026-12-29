@@ -4,6 +4,8 @@
 
 > **Transition finished (2026-12-25):** the balance page corrects receipts, and `LedgerService::adjustPayment` and `PATCH /payments/{payment}` are removed. A payment saved before receipts existed has no receipt, so it can't be corrected.
 
+> **Suppliers too (2026-12-27):** a supplier payment is corrected the same way, with `supplier_receipts`, `SupplierPaymentService::editReceipt` (`PATCH /supplier-receipts/{supplierReceipt}`) and `SUPPLIER_RECEIPT_REVERSAL`. Owner only. Details: [Suppliers](../../06-domain/suppliers-and-purchase-orders.md#supplier-payments). The decision below does not change.
+
 ## Context
 A customer hands over 500 once. The system splits it: 200 to invoice 12, 250 to invoice 15, 50 kept as credit. If the cashier meant 300, the mistake is in the 500, not in one of the pieces.
 

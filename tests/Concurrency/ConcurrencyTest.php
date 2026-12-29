@@ -853,6 +853,25 @@ class ConcurrencyTest extends TestCase
         $this->assertEquals(300, app(LedgerService::class)->getBalance($this->tenant->id, $this->customer->id));
     }
 
+    /** The same for a supplier: the retry waits on the key, then gets the child's payment back. */
+    public function test_two_simultaneous_supplier_payments_with_one_key_save_one_payment(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $key  = (string) \Illuminate\Support\Str::uuid();
+        $body = ['supplier_id' => $supplier->id, 'amount' => 60, 'method' => 'cash'];
+
+        $child = $this->startChild([['op' => 'supplier_payment', 'data' => $body + ['idempotency_key' => $key]]], holdSeconds: 3);
+        $retry = $this->queued(fn () => $this->payWithKey('/api/supplier-payments', $body, $key));
+        $this->finish($child);
+
+        $retry->assertStatus(201);
+        $this->assertSame(1, DB::table('supplier_receipts')->count());
+        $this->assertSame(1, DB::table('supplier_payments')->where('supplier_id', $supplier->id)->count());
+        $this->assertSame(DB::table('supplier_payments')->where('supplier_id', $supplier->id)->value('id'), $retry->json('payments.0.id'));
+        $this->assertEquals(40, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
+    }
+
     /**
      * Same key, different customer: the two requests share no customer lock, so only the key's
      * unique index can make the second wait. It must wait, then be refused with 409.
@@ -1060,5 +1079,259 @@ class ConcurrencyTest extends TestCase
         $this->assertSame([[80.0, 0.0]], $this->activeReceipts());
         $this->assertSame(1, DB::table('ledger_entries')->where('type', 'RECEIPT_REVERSAL')->count());
         $this->assertEquals(20, $this->customerBalance());
+    }
+
+    // ── Correcting a supplier payment while something else happens to the same supplier ──
+
+    private function supplierReceiptOf(Supplier $supplier, float $amount): int
+    {
+        $this->actingAs($this->user)->postJson('/api/supplier-payments', [
+            'supplier_id' => $supplier->id, 'amount' => $amount, 'method' => 'cash',
+        ])->assertStatus(201);
+
+        return DB::table('supplier_receipts')->max('id');
+    }
+
+    private function supplierCorrectionStep(int $receiptId, float $amount): array
+    {
+        return ['op' => 'edit_supplier_receipt', 'data' => ['receipt_id' => $receiptId, 'amount' => $amount, 'method' => 'cash']];
+    }
+
+    private function correctSupplier(int $receiptId, float $amount)
+    {
+        return $this->actingAs($this->user)->patchJson("/api/supplier-receipts/{$receiptId}", ['amount' => $amount, 'method' => 'cash']);
+    }
+
+    private function assertSupplierIs(Supplier $supplier, array $receipts, int $corrections, float $balance): void
+    {
+        $this->assertEquals($receipts, DB::table('supplier_receipts')->whereNull('deleted_at')->orderBy('id')->pluck('amount')->map(fn ($a) => (float) $a)->all());
+        $this->assertSame($corrections, DB::table('ledger_entries')->where('type', 'SUPPLIER_RECEIPT_REVERSAL')->count());
+        $this->assertEquals($balance, app(LedgerService::class)->getSupplierBalance($this->tenant->id, $supplier->id));
+    }
+
+    public function test_two_different_corrections_of_one_supplier_payment_keep_only_the_first(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 100);
+
+        $child  = $this->startChild([$this->supplierCorrectionStep($receipt, 80)], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->correctSupplier($receipt, 70));
+        $this->finish($child);
+
+        $second->assertStatus(409);
+        $this->assertSupplierIs($supplier, [80.0], 1, 20);
+    }
+
+    public function test_the_same_supplier_correction_sent_twice_at_once_is_made_once(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 100);
+
+        $child  = $this->startChild([$this->supplierCorrectionStep($receipt, 80)], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->correctSupplier($receipt, 80));
+        $this->finish($child);
+
+        $second->assertOk()->assertJsonPath('data.replaces_receipt_id', $receipt);
+        $this->assertSupplierIs($supplier, [80.0], 1, 20);
+    }
+
+    public function test_a_supplier_correction_waiting_on_a_cancel_is_refused(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 100);
+
+        $child      = $this->startChild([['op' => 'cancel_supplier_receipt', 'data' => ['receipt_id' => $receipt]]], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correctSupplier($receipt, 80));
+        $this->finish($child);
+
+        $correction->assertStatus(422);
+        $this->assertSupplierIs($supplier, [100.0], 0, 100);
+    }
+
+    /** 100 of credit; the supplier pays 60 back while the 100 is corrected to 50: 60 is already gone. */
+    public function test_a_supplier_correction_waiting_on_a_refund_cannot_go_below_it(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $receipt  = $this->supplierReceiptOf($supplier, 100);
+
+        $child = $this->startChild([['op' => 'supplier_refund', 'data' => [
+            'supplier_id' => $supplier->id, 'amount' => 60, 'method' => 'cash',
+        ]]], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correctSupplier($receipt, 50));
+        $this->finish($child);
+
+        $correction->assertStatus(422);
+        $this->assertSupplierIs($supplier, [100.0], 0, -40);
+    }
+
+    // ── Cancelling a supplier payment while something else happens to the same supplier ──
+
+    private function cancelSupplierPayment(int $receiptId)
+    {
+        return $this->actingAs($this->user)->deleteJson("/api/supplier-receipts/{$receiptId}");
+    }
+
+    private function supplierReversals(): int
+    {
+        return DB::table('ledger_entries')->where('type', 'SUPPLIER_PAYMENT_REVERSAL')->count();
+    }
+
+    public function test_the_same_supplier_payment_cancelled_twice_at_once_is_undone_once(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 150);
+
+        $child  = $this->startChild([['op' => 'cancel_supplier_receipt', 'data' => ['receipt_id' => $receipt]]], holdSeconds: 3);
+        $second = $this->queued(fn () => $this->cancelSupplierPayment($receipt));
+        $this->finish($child);
+
+        $second->assertOk();
+        $this->assertSame(2, $this->supplierReversals());
+        $this->assertSupplierIs($supplier, [150.0], 0, 100);
+    }
+
+    public function test_a_cancel_waiting_on_a_supplier_correction_is_refused(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 100);
+
+        $child  = $this->startChild([$this->supplierCorrectionStep($receipt, 80)], holdSeconds: 3);
+        $cancel = $this->queued(fn () => $this->cancelSupplierPayment($receipt));
+        $this->finish($child);
+
+        $cancel->assertStatus(409);
+        $this->assertSame(0, $this->supplierReversals());
+        $this->assertSupplierIs($supplier, [80.0], 1, 20);
+    }
+
+    /** 100 of credit; the supplier pays 60 back while the whole payment is being cancelled. */
+    public function test_a_cancel_waiting_on_a_supplier_refund_is_refused(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $receipt  = $this->supplierReceiptOf($supplier, 100);
+
+        $child = $this->startChild([['op' => 'supplier_refund', 'data' => [
+            'supplier_id' => $supplier->id, 'amount' => 60, 'method' => 'cash',
+        ]]], holdSeconds: 3);
+        $cancel = $this->queued(fn () => $this->cancelSupplierPayment($receipt));
+        $this->finish($child);
+
+        $cancel->assertStatus(422);
+        $this->assertSame(0, $this->supplierReversals());
+        $this->assertSupplierIs($supplier, [100.0], 0, -40);
+    }
+
+    public function test_a_purchase_waiting_on_a_cancel_does_not_spend_its_credit(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $receipt  = $this->supplierReceiptOf($supplier, 100);
+
+        $child    = $this->startChild([['op' => 'cancel_supplier_receipt', 'data' => ['receipt_id' => $receipt]]], holdSeconds: 3);
+        $purchase = $this->queued(fn () => $this->purchaseOf($supplier, 10, 10));
+        $this->finish($child);
+
+        $this->assertSame(0, DB::table('supplier_payments')->where('purchase_order_id', $purchase)->count());
+        $this->assertSupplierIs($supplier, [100.0], 0, 100);
+    }
+
+    // ── Supplier sheets ──
+
+    private function sheetLine(Supplier $supplier, float $amount): array
+    {
+        return ['supplier_id' => $supplier->id, 'amount' => $amount, 'method' => 'cash'];
+    }
+
+    /** Typed in opposite order: the second sheet waits on the first supplier, then both save. */
+    public function test_two_supplier_sheets_sharing_suppliers_both_save(): void
+    {
+        [$delta, $nile] = Supplier::factory()->count(2)->create(['tenant_id' => $this->tenant->id])->all();
+        $this->purchaseOf($delta, 10, 10);
+
+        $child = $this->startChild([['op' => 'supplier_sheet', 'data' => [
+            'lines' => [$this->sheetLine($nile, 30), $this->sheetLine($delta, 60)],
+        ]]], holdSeconds: 3);
+        $sheet = $this->queued(fn () => $this->actingAs($this->user)->postJson('/api/supplier-sheets', [
+            'lines' => [$this->sheetLine($delta, 60), $this->sheetLine($nile, 20)],
+        ]));
+        $this->finish($child);
+
+        // 100 owed: the child's 60 pays first, this sheet's 60 pays the last 40 and keeps 20.
+        $sheet->assertCreated()->assertJsonPath('data.lines.0.receipt.credit_amount', '20.00');
+        $this->assertSame([2, 4], [DB::table('supplier_sheets')->count(), DB::table('supplier_sheet_lines')->count()]);
+        $this->assertSupplierIs($delta, [30.0, 60.0, 60.0, 20.0], 0, -20);
+        $this->assertSupplierIs($nile, [30.0, 60.0, 60.0, 20.0], 0, -50);
+    }
+
+    public function test_the_same_supplier_sheet_sent_twice_at_once_is_saved_once(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $lines    = [$this->sheetLine($supplier, 100)];
+
+        $child = $this->startChild([['op' => 'supplier_sheet', 'data' => ['lines' => $lines, 'idempotency_key' => 'sheet-1']]], holdSeconds: 3);
+        $again = $this->queued(fn () => $this->actingAs($this->user)
+            ->withHeaders(['Idempotency-Key' => 'sheet-1'])
+            ->postJson('/api/supplier-sheets', ['lines' => $lines]));
+        $this->finish($child);
+
+        $again->assertCreated()->assertJsonPath('data.id', DB::table('supplier_sheets')->sole()->id);
+        $this->assertSupplierIs($supplier, [100.0], 0, -100);
+    }
+
+    /** 100 owed and paid, corrected to 40 while a sheet pays 50 more: the sheet pays the 60 owed again. */
+    public function test_a_supplier_sheet_waiting_on_a_correction_pays_what_is_owed_after_it(): void
+    {
+        $supplier = Supplier::factory()->create(['tenant_id' => $this->tenant->id]);
+        $this->purchaseOf($supplier, 10, 10);
+        $receipt = $this->supplierReceiptOf($supplier, 100);
+
+        $child = $this->startChild([$this->supplierCorrectionStep($receipt, 40)], holdSeconds: 3);
+        $sheet = $this->queued(fn () => $this->actingAs($this->user)->postJson('/api/supplier-sheets', ['lines' => [$this->sheetLine($supplier, 50)]]));
+        $this->finish($child);
+
+        $sheet->assertCreated()->assertJsonPath('data.lines.0.receipt.credit_amount', '0.00');
+        $this->assertSupplierIs($supplier, [40.0, 50.0], 1, 10);
+    }
+
+    /** Two suppliers, so only the sheet's own row makes the second correction wait: 180 - 20 - 30. */
+    public function test_two_lines_of_one_supplier_sheet_corrected_at_once_both_move_its_total(): void
+    {
+        [$delta, $nile] = Supplier::factory()->count(2)->create(['tenant_id' => $this->tenant->id])->all();
+        $this->actingAs($this->user)->postJson('/api/supplier-sheets', [
+            'lines' => [$this->sheetLine($delta, 100), $this->sheetLine($nile, 80)],
+        ])->assertCreated();
+        [$first, $second] = DB::table('supplier_sheet_lines')->orderBy('position')->pluck('supplier_receipt_id')->all();
+
+        $child      = $this->startChild([$this->supplierCorrectionStep($first, 80)], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correctSupplier($second, 50));
+        $this->finish($child);
+
+        $correction->assertOk();
+        $this->assertEquals(130, DB::table('supplier_sheets')->sole()->total);
+        $this->assertSupplierIs($delta, [80.0, 50.0], 2, -80);
+        $this->assertSupplierIs($nile, [80.0, 50.0], 2, -50);
+    }
+
+    /** 180: one line cancelled while the other is corrected from 80 to 50. */
+    public function test_a_cancel_and_a_correction_on_one_supplier_sheet_both_move_its_total(): void
+    {
+        [$delta, $nile] = Supplier::factory()->count(2)->create(['tenant_id' => $this->tenant->id])->all();
+        $this->actingAs($this->user)->postJson('/api/supplier-sheets', [
+            'lines' => [$this->sheetLine($delta, 100), $this->sheetLine($nile, 80)],
+        ])->assertCreated();
+        [$first, $second] = DB::table('supplier_sheet_lines')->orderBy('position')->pluck('supplier_receipt_id')->all();
+
+        $child      = $this->startChild([['op' => 'cancel_supplier_receipt', 'data' => ['receipt_id' => $first]]], holdSeconds: 3);
+        $correction = $this->queued(fn () => $this->correctSupplier($second, 50));
+        $this->finish($child);
+
+        $correction->assertOk();
+        $this->assertEquals(50, DB::table('supplier_sheets')->sole()->total);
+        $this->assertSupplierIs($delta, [100.0, 50.0], 1, 0);
+        $this->assertSupplierIs($nile, [100.0, 50.0], 1, -50);
     }
 }

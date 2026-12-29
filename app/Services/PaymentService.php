@@ -14,7 +14,6 @@ use App\Models\CustomerReceipt;
 use App\Support\LocalDateRange;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 /**
@@ -75,7 +74,7 @@ class PaymentService
 
             $appliedAmount = min($data['amount'], $remaining);
             $excess        = max(0, round($data['amount'] - $remaining, 2));
-            $paidAt        = $this->paidAtFor($data['paid_on'] ?? null);
+            $paidAt        = LocalDateRange::paidAtFor($data['paid_on'] ?? null);
 
             $receipt = CustomerReceipt::create([
                 'tenant_id'         => $user->tenant_id,
@@ -155,7 +154,7 @@ class PaymentService
 
             $customer = Customer::where('tenant_id' , $user->tenant_id)->whereKey($data['customer_id'])->lockForUpdate()->firstOrFail();
 
-            $receipt  = $this->applyAuto($customer, $data, $user, $this->paidAtFor($data['paid_on'] ?? null), CustomerReceipt::SOURCE_BALANCE);
+            $receipt  = $this->applyAuto($customer, $data, $user, LocalDateRange::paidAtFor($data['paid_on'] ?? null), CustomerReceipt::SOURCE_BALANCE);
             $payments = $receipt->payments->all();
 
             $idempotency?->update(['payment_ids' => array_map(fn (Payment $p) => $p->id, $payments)]);
@@ -214,22 +213,6 @@ class PaymentService
         }
 
         return $receipt->setRelation('payments', new Collection($payments));
-    }
-
-    /**
-     * The moment a payment is saved at: now for today (or no date), else 23:59:59 local of
-     * the chosen day, so it sorts after that day's invoices. Whole seconds: payments.paid_at
-     * has none, and the ledger row must match it exactly.
-     */
-    public function paidAtFor(?string $date): CarbonInterface
-    {
-        $timezone = LocalDateRange::businessTimezone();
-
-        if ($date === null || $date >= LocalDateRange::today($timezone)->toDateString()) {
-            return now();
-        }
-
-        return Carbon::parse("$date 23:59:59", $timezone)->utc();
     }
 
     /**

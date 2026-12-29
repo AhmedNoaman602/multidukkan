@@ -2,7 +2,7 @@
 
 A blueprint is written **when a module is about to be built**, as the first deliverable of that work — not before. Speculative blueprints for modules years away (Accounting, Employees, White-label) are banned by the [roadmap](../10-roadmap/roadmap.md); they would rot before use.
 
-**Next blueprint due**: `stock-transfers.md` (Phase 3 — rules already locked, see [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md#phase-3-preview--stock-transfers-not-built)).
+**Next blueprint due**: none yet. Stock transfers are built, except the staff request and approval step ([stock-transfers.md](../06-domain/stock-transfers.md)).
 
 ## Template
 

@@ -54,19 +54,18 @@ document, remember that a controller computing `total − payments` is the found
 
 ### A4. `orders.total` is stored ([ADR-004](01-architecture/decisions/ADR-004-stored-order-total.md))
 
-**Chosen**: a stored `orders.total` column, written at creation and thereafter only by
-`LedgerService::adjustOrderCharge`. **Supersedes** the original "never store the total" rule.
+**Chosen**: a stored `orders.total` column, written once at creation and never changed, because
+invoices are final. **Supersedes** the original "never store the total" rule.
 **Why**: every order list, report, unpaid query and dashboard needed the total, forcing repeated
 `SUM(unit_price × quantity)` subqueries — directly against the owner's stated #1 requirement, speed.
 And `manual_total` (the merchant overriding the number at the till) simply cannot be derived.
 **Alternative rejected**: keeping it derived — clean, and measurably slower on every screen.
 **Trade-off**: easier — fast reads, and merchant overrides become expressible. Harder — a
-denormalisation that must be kept in sync, protected by a single write funnel.
+second copy of a number the ledger also has.
 
 ⚠️ Note the invariant this creates: `orders.total` **must** equal the amount on that order's
-`ORDER_CHARGE` ledger entry. Nothing in the code verifies it; `adjustOrderCharge` writing both in one
-call is the only thing keeping them together, and it is **not** wrapped in a transaction (see
-[CODEBASE_NOTES.md](CODEBASE_NOTES.md) #2).
+`ORDER_CHARGE` ledger entry. Both are written in the same transaction when the invoice is created, and
+neither is changed afterwards. Nothing in the code compares them later.
 
 ### A5. Snapshot pricing ([ADR-005](01-architecture/decisions/ADR-005-snapshot-pricing.md))
 
@@ -105,6 +104,8 @@ refuses once a refund exists; `adjustOrderCharge` is gated by `ensureOrderIsEdit
 
 ### A7. Nullable `warehouse_id` on line items ([ADR-007](01-architecture/decisions/ADR-007-nullable-warehouse-on-line-items.md))
 
+> **Superseded** by [ADR-010](01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md): every sale line has a location, the store's shelf. The text below is history.
+
 **Chosen**: null warehouse = no stock check, no movement, no transaction row.
 **Why**: not every sale moves tracked stock — services, ad-hoc goods, items sold before inventory was
 set up. Forcing a warehouse would block real sales.
@@ -112,12 +113,6 @@ set up. Forcing a warehouse would block real sales.
 needs special-casing.
 **Trade-off**: easier — the POS never blocks on inventory setup. Harder — **every** stock-touching
 code path needs an `if ($warehouseId)` branch, and forgetting it throws `firstOrFail` at runtime.
-That omission is listed in the AI guide as a recurring mistake.
-
-⚠️ **Only half-implemented.** `order_items.warehouse_id` is nullable ✅, but
-`purchase_order_items.warehouse_id` is **NOT NULL** in the migration, contradicting the ADR. And
-`StoreOrderRequest`/`StoreOrderItemRequest` both mark `warehouse_id` **required**, so the null branch
-is currently unreachable through the API for new orders — it exists only for legacy rows.
 
 ### A8. Weighted-average costing ([ADR-008](01-architecture/decisions/ADR-008-weighted-average-costing.md))
 
@@ -301,8 +296,9 @@ column type to fail loudly rather than on a lock to prevent the race — the sec
 `decrement` errors out instead of the second order being cleanly rejected. See
 [CODEBASE_NOTES.md](CODEBASE_NOTES.md) #4.
 
-⚠️ `SupplierPaymentService` uses no locking either, despite doing the same
-"read what's owed, then write" pattern as `PaymentService`. Inconsistent with B10's own reasoning.
+**Updated 2026-12-29**: both gaps are closed. A sale locks its stock rows before checking them
+(`InventoryService::lockRows`), and `SupplierPaymentService` locks the supplier row before it reads
+what is owed.
 
 ### B11. 📌 Batch IDs for activity grouping
 
@@ -342,8 +338,8 @@ Honesty section — things that look like decisions but where the code doesn't t
 [01-architecture/decisions/](01-architecture/decisions/), [DOMAIN_RULES.md](DOMAIN_RULES.md),
 [CODEBASE_NOTES.md](CODEBASE_NOTES.md).
 **Future improvements**: promote B4 (timezones) to ADR-009 and B2 (defence-in-depth tenant
-isolation) to ADR-010 — both are load-bearing and easy to violate accidentally. Correct ADR-005 and
-ADR-007 where they overstate the implementation.
+isolation) to ADR-010 — both are load-bearing and easy to violate accidentally. Correct ADR-005
+where it overstates the implementation.
 **Open questions**: the five listed above.
 **Last review checklist**: [ ] Part A matches the ADR files, [ ] Part B still reflects the code,
 [ ] undocumented decisions promoted or still listed. Last reviewed: 2026-08-30.

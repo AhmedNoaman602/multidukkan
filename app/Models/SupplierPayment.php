@@ -15,6 +15,7 @@ class SupplierPayment extends Model
         'tenant_id',
         'purchase_order_id',
         'supplier_return_id',
+        'supplier_receipt_id',
         'supplier_id',
         'amount',
         'method',

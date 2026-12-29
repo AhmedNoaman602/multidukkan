@@ -14,6 +14,7 @@ use App\Models\PurchaseOrder;
 use App\Models\StockTransfer;
 use App\Models\Store;
 use App\Models\Supplier;
+use App\Models\SupplierReceipt;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Support\LocalDateRange;
@@ -52,7 +53,8 @@ class AuditLogController extends Controller
         $ledgerQuery = DB::table('ledger_entries')
             ->selectRAW('id, type, amount, description, reference_type, reference_id, customer_id, "ledger" as source, null as quantity , null as product_id, null as warehouse_id, user_id, Case WHEN entity_type = "supplier" THEN entity_id ELSE null END as supplier_id, null as changes, created_at, null as batch_id, null as item_count')
             ->where('tenant_id', $user->tenant_id)
-            ->whereNotExists(LedgerEntry::receiptReplaced());
+            ->whereNotExists(LedgerEntry::receiptReplaced())
+            ->whereNotExists(LedgerEntry::supplierReceiptReplaced());
 
         $applyDateRange($ledgerQuery);
 
@@ -132,6 +134,12 @@ class AuditLogController extends Controller
             ->get()
             ->mapWithKeys(fn ($r) => [$r->id => $r->customer?->name]);
 
+        $auditSupplierReceiptIds = $auditRows->where('reference_type', SupplierReceipt::class)->pluck('reference_id')->filter()->unique();
+        $auditSupplierReceiptNames = SupplierReceipt::withTrashed()->whereIn('id', $auditSupplierReceiptIds)
+            ->with('supplier:id,name')
+            ->get()
+            ->mapWithKeys(fn ($r) => [$r->id => $r->supplier?->name]);
+
         $auditPurchaseOrderIds = $auditRows->where('reference_type', PurchaseOrder::class)->pluck('reference_id')->filter()->unique();
         $auditPurchaseOrderNames = PurchaseOrder::whereIn('id', $auditPurchaseOrderIds)->pluck('invoice_number', 'id');
 
@@ -144,7 +152,7 @@ class AuditLogController extends Controller
         $data = $rows->map(function ($row) use (
             $customers, $suppliers, $products, $warehouses, $users,
             $auditProductNames, $auditCustomerNames, $auditSupplierNames, $auditStoreNames, $auditOrderNames, $auditPurchaseOrderNames,
-            $auditTransferNames, $auditPaymentNames, $auditReceiptNames
+            $auditTransferNames, $auditPaymentNames, $auditReceiptNames, $auditSupplierReceiptNames
         ) {
             $auditableType = null;
             $entityName = null;
@@ -159,6 +167,7 @@ class AuditLogController extends Controller
                     Order::class         => $auditOrderNames[$row->reference_id] ?? null,
                     Payment::class       => $auditPaymentNames[$row->reference_id] ?? null,
                     CustomerReceipt::class => $auditReceiptNames[$row->reference_id] ?? null,
+                    SupplierReceipt::class => $auditSupplierReceiptNames[$row->reference_id] ?? null,
                     PurchaseOrder::class => $auditPurchaseOrderNames[$row->reference_id] ?? null,
                     StockTransfer::class => $auditTransferNames[$row->reference_id] ?? null,
                     default              => null,

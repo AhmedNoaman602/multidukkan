@@ -25,6 +25,7 @@ class LedgerEntry extends Model
     'reference_id',
     'reference_type',
     'receipt_id',
+    'supplier_receipt_id',
 ];
 
     protected $casts = [
@@ -79,6 +80,14 @@ class LedgerEntry extends Model
         return fn ($receipt) => $receipt->from('customer_receipts')
             ->whereColumn('customer_receipts.id', 'ledger_entries.receipt_id')
             ->whereNotNull('customer_receipts.deleted_at');
+    }
+
+    /** The same for a supplier receipt. */
+    public static function supplierReceiptReplaced(): \Closure
+    {
+        return fn ($receipt) => $receipt->from('supplier_receipts')
+            ->whereColumn('supplier_receipts.id', 'ledger_entries.supplier_receipt_id')
+            ->whereNotNull('supplier_receipts.deleted_at');
     }
 
     // public function reference()

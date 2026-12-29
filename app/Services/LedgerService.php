@@ -8,6 +8,8 @@ use App\Models\LedgerEntry;
 use App\Models\PurchaseOrder;
 use App\Models\Payment;
 use App\Models\Order;
+use App\Models\SupplierPayment;
+use App\Models\SupplierReceipt;
 use App\Models\User;
 use App\Support\LocalDateRange;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -110,7 +112,7 @@ class LedgerService
      */
     public function applySupplierPayment(array $data): LedgerEntry
     {
-        return LedgerEntry::create([
+        return $this->createDated([
             'tenant_id'      => $data['tenant_id'],
             'supplier_id'    => $data['supplier_id'],
             'entity_type'    => 'supplier',
@@ -124,7 +126,8 @@ class LedgerService
             'description' => isset($data['invoice_number'])
                 ? 'Payment for purchase order ' . $data['invoice_number']
                 : 'Payment kept as credit',
-        ]);
+            'supplier_receipt_id' => $data['supplier_receipt_id'] ?? null,
+        ], $data['dated_at'] ?? null);
     }
 
     /** Supplier credit used to pay a purchase order; pairs with that payment's SUPPLIER_PAYMENT. */
@@ -221,6 +224,23 @@ class LedgerService
         return max(0, round(-$this->getSupplierBalance($tenantId, $supplierId), 2));
     }
 
+    /** Credit not spent yet, even when an unpaid purchase hides it in the balance. */
+    public function unspentSupplierCredit(int $tenantId, int $supplierId): float
+    {
+        $settled = SupplierPayment::query()
+            ->selectRaw('purchase_order_id, SUM(amount) as settled')
+            ->where('supplier_id', $supplierId)
+            ->groupBy('purchase_order_id');
+
+        $unpaid = PurchaseOrder::where('purchase_orders.tenant_id', $tenantId)
+            ->where('purchase_orders.supplier_id', $supplierId)
+            ->leftJoinSub($settled, 's', 's.purchase_order_id', '=', 'purchase_orders.id')
+            ->selectRaw('COALESCE(SUM(GREATEST(purchase_orders.total - COALESCE(s.settled, 0), 0)), 0) as unpaid')
+            ->value('unpaid');
+
+        return max(0, round((float) $unpaid - $this->getSupplierBalance($tenantId, $supplierId), 2));
+    }
+
     /**
      * Reverse a supplier payment — full void only (no partial-refund concept for
      * supplier payments). Increases what's owed back to the supplier by the payment's
@@ -241,6 +261,25 @@ class LedgerService
             'reference_id'   => $data['payment_id'],
             'description' => 'Payment reversed' . (isset($data['invoice_number']) ? ' for purchase order ' . $data['invoice_number'] : ''),
         ]);
+    }
+
+    /** Undoes a whole supplier receipt with one opposite entry, at the moment its own entries have. */
+    public function reverseSupplierReceipt(SupplierReceipt $receipt, User $user, \DateTimeInterface $datedAt): LedgerEntry
+    {
+        return $this->createDated([
+            'tenant_id'           => $receipt->tenant_id,
+            'supplier_id'         => $receipt->supplier_id,
+            'entity_type'         => 'supplier',
+            'entity_id'           => $receipt->supplier_id,
+            'direction'           => 'debit',
+            'user_id'             => $user->id,
+            'type'                => 'SUPPLIER_RECEIPT_REVERSAL',
+            'amount'              => $receipt->amount,
+            'description'         => 'Payment corrected',
+            'reference_type'      => 'supplier_receipt',
+            'reference_id'        => $receipt->id,
+            'supplier_receipt_id' => $receipt->id,
+        ], $datedAt);
     }
 
     /**
@@ -511,13 +550,14 @@ public function getBalancesForCustomers(int $tenantId, array $customerIds): arra
 
         if ($supplierId) {
             $query->where('entity_type', 'supplier')
-                  ->where('entity_id', $supplierId);
+                  ->where('entity_id', $supplierId)
+                  ->whereNotExists(LedgerEntry::supplierReceiptReplaced());
         } else {
-            $query->where('customer_id', $customerId);
+            $query->where('customer_id', $customerId)
+                  ->whereNotExists(LedgerEntry::receiptReplaced());
         }
 
-        return $query->whereNotExists(LedgerEntry::receiptReplaced())
-            ->orderByDesc('created_at')
+        return $query->orderByDesc('created_at')
             ->orderByDesc('id')
             ->paginate(10, ['id', 'type', 'amount', 'description', 'reference_type', 'reference_id', 'created_at']);
     }
@@ -757,6 +797,33 @@ public function restoreCredit(array $data): LedgerEntry
             ->all();
     }
 
+    /**
+     * What each purchase lost when payments were corrected: the original pieces minus the ones that
+     * replaced them. A cancelled piece is soft-deleted too, so only the receipt tells the two apart.
+     *
+     * @return array<int, float> purchase order id => amount
+     */
+    public function purchasesLostToCorrections(int $tenantId, int $supplierId): array
+    {
+        return SupplierPayment::withTrashed()
+            ->join('supplier_receipts', 'supplier_receipts.id', '=', 'supplier_payments.supplier_receipt_id')
+            ->where('supplier_payments.tenant_id', $tenantId)
+            ->where('supplier_payments.supplier_id', $supplierId)
+            ->whereNotNull('supplier_payments.purchase_order_id')
+            ->where(fn (Builder $query) => $query
+                ->where(fn (Builder $original) => $original
+                    ->whereNotNull('supplier_receipts.deleted_at')
+                    ->whereNull('supplier_receipts.replaces_receipt_id'))
+                ->orWhere(fn (Builder $current) => $current
+                    ->whereNull('supplier_receipts.deleted_at')
+                    ->whereNotNull('supplier_receipts.replaces_receipt_id')))
+            ->groupBy('supplier_payments.purchase_order_id')
+            ->selectRaw('supplier_payments.purchase_order_id, SUM(CASE WHEN supplier_receipts.deleted_at IS NULL THEN -supplier_payments.amount ELSE supplier_payments.amount END) as lost')
+            ->pluck('lost', 'purchase_order_id')
+            ->map(fn ($lost) => round((float) $lost, 2))
+            ->all();
+    }
+
     public function allocateOldestFirst(int $tenantId, int $customerId, float $amount, ?int $excludeOrderId = null): array
     {
         $remaining   = round($amount, 2);
@@ -838,6 +905,53 @@ public function restoreCredit(array $data): LedgerEntry
             Payment::where('order_id', $order->id)->lockForUpdate()->sum(DB::raw('amount - COALESCE(refunded_amount, 0)')),
             2
         );
+
+        return round($order->total - $alreadyPaid, 2);
+    }
+
+    /**
+     * Where an amount paid to a supplier would go, nothing written: $first if given, then his
+     * other unpaid purchase orders oldest first. With $lock the caller is in a transaction
+     * holding the supplier lock, and the lock of $first.
+     *
+     * @return array{allocations: list<array{order: PurchaseOrder, amount: float}>, leftover: float}
+     */
+    public function allocateOldestPurchasesFirst(int $tenantId, int $supplierId, float $amount, bool $lock, ?PurchaseOrder $first = null): array
+    {
+        $remaining   = round($amount, 2);
+        $allocations = [];
+
+        $others = PurchaseOrder::where('tenant_id', $tenantId)
+            ->where('supplier_id', $supplierId)
+            ->when($first !== null, fn ($query) => $query->whereKeyNot($first->id))
+            ->whereUnpaid()
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get();
+
+        foreach (array_filter([$first, ...$others]) as $candidate) {
+            if ($remaining <= 0) break;
+
+            $owed = $this->owedOnPurchase($candidate);
+            if ($owed <= 0) continue;
+
+            $amountForOrder = min($remaining, $owed);
+            $allocations[]  = ['order' => $candidate, 'amount' => $amountForOrder];
+            $remaining      = round($remaining - $amountForOrder, 2);
+        }
+
+        return ['allocations' => $allocations, 'leftover' => $remaining];
+    }
+
+    public function allocatePurchaseOrderFirst(PurchaseOrder $order, float $amount, bool $lock): array
+    {
+        return $this->allocateOldestPurchasesFirst($order->tenant_id, $order->supplier_id, $amount, $lock, $order);
+    }
+
+    public function owedOnPurchase(PurchaseOrder $order): float
+    {
+        $alreadyPaid = round((float) SupplierPayment::where('purchase_order_id', $order->id)->sum('amount'), 2);
 
         return round($order->total - $alreadyPaid, 2);
     }

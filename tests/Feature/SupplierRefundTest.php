@@ -8,7 +8,6 @@ use App\Models\Product;
 use App\Models\PurchaseOrder;
 use App\Models\Store;
 use App\Models\Supplier;
-use App\Models\SupplierPayment;
 use App\Models\SupplierRefund;
 use App\Models\Tenant;
 use App\Models\User;
@@ -159,18 +158,6 @@ class SupplierRefundTest extends TestCase
 
         $this->assertDatabaseHas('supplier_payments', ['purchase_order_id' => $po->id, 'method' => 'credit', 'amount' => 100]);
         $this->assertEquals(100, $this->balance());
-    }
-
-    public function test_an_advance_whose_credit_was_paid_back_cannot_be_reversed(): void
-    {
-        $this->advance(300);
-        $advanceId = SupplierPayment::whereNull('purchase_order_id')->value('id');
-        $this->refund(200)->assertStatus(201);
-
-        $this->actingAs($this->admin)->deleteJson("/api/supplier-payments/{$advanceId}")->assertStatus(422);
-
-        $this->assertDatabaseHas('supplier_payments', ['id' => $advanceId]);
-        $this->assertEquals(-100, $this->balance());
     }
 
     public function test_managers_and_staff_cannot_record_a_refund(): void

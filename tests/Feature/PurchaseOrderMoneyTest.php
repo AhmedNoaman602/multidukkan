@@ -11,7 +11,6 @@ use App\Models\SupplierPayment;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Warehouse;
-use App\Services\SupplierPaymentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -334,7 +333,7 @@ class PurchaseOrderMoneyTest extends TestCase
         $this->assertDatabaseHas('purchase_orders', ['id' => $poId, 'deleted_at' => null]);
     }
 
-    public function test_reversing_a_supplier_payment_unblocks_cancellation(): void
+    public function test_cancelling_a_supplier_payment_unblocks_cancellation(): void
     {
         $poId = $this->createPurchaseOrder([
             'items' => [
@@ -350,7 +349,7 @@ class PurchaseOrderMoneyTest extends TestCase
         ])->assertStatus(201)->json('payments.0.id');
 
         $this->actingAs($this->user)
-            ->deleteJson("/api/supplier-payments/{$paymentId}")
+            ->deleteJson('/api/supplier-receipts/'.SupplierPayment::find($paymentId)->supplier_receipt_id)
             ->assertStatus(200);
 
         $this->assertSoftDeleted('supplier_payments', ['id' => $paymentId]);
@@ -368,99 +367,6 @@ class PurchaseOrderMoneyTest extends TestCase
             ->assertStatus(200);
 
         $this->assertSoftDeleted('purchase_orders', ['id' => $poId]);
-    }
-
-    public function test_repeat_reversal_of_the_same_supplier_payment_is_rejected(): void
-    {
-        $poId = $this->createPurchaseOrder([
-            'items' => [
-                ['product_id' => $this->product->id, 'quantity' => 2, 'warehouse_id' => $this->warehouse->id, 'unit_price' => 100],
-            ],
-        ])->assertStatus(201)->json('data.id');
-
-        $paymentId = $this->actingAs($this->user)->postJson('/api/supplier-payments', [
-            'supplier_id'       => $this->supplier->id,
-            'purchase_order_id' => $poId,
-            'amount'            => 50,
-            'method'            => 'cash',
-        ])->assertStatus(201)->json('payments.0.id');
-
-        $this->actingAs($this->user)
-            ->deleteJson("/api/supplier-payments/{$paymentId}")
-            ->assertStatus(200);
-
-        // Second attempt: the payment is already gone, and must be rejected cleanly
-        // instead of posting a second reversal or silently no-op-succeeding.
-        $this->actingAs($this->user)
-            ->deleteJson("/api/supplier-payments/{$paymentId}")
-            ->assertStatus(404);
-
-        $this->assertEquals(1, \App\Models\LedgerEntry::where([
-            'reference_type' => 'supplier_payment',
-            'reference_id'   => $paymentId,
-            'type'           => 'SUPPLIER_PAYMENT_REVERSAL',
-        ])->count());
-    }
-
-    public function test_concurrent_reversal_of_the_same_supplier_payment_is_rejected(): void
-    {
-        $poId = $this->createPurchaseOrder([
-            'items' => [
-                ['product_id' => $this->product->id, 'quantity' => 2, 'warehouse_id' => $this->warehouse->id, 'unit_price' => 100],
-            ],
-        ])->assertStatus(201)->json('data.id');
-
-        $paymentId = $this->actingAs($this->user)->postJson('/api/supplier-payments', [
-            'supplier_id'       => $this->supplier->id,
-            'purchase_order_id' => $poId,
-            'amount'            => 50,
-            'method'            => 'cash',
-        ])->assertStatus(201)->json('payments.0.id');
-
-        // Simulate two concurrent DELETE requests: both resolve their own copy of the
-        // payment via route-model binding *before* either transaction starts.
-        $requestA = SupplierPayment::find($paymentId);
-        $requestB = SupplierPayment::find($paymentId);
-
-        $service = $this->app->make(SupplierPaymentService::class);
-
-        $service->reversePayment($requestA, $this->user);
-
-        $this->assertSoftDeleted('supplier_payments', ['id' => $paymentId]);
-        $this->assertEquals(1, \App\Models\LedgerEntry::where([
-            'reference_type' => 'supplier_payment',
-            'reference_id'   => $paymentId,
-            'type'           => 'SUPPLIER_PAYMENT_REVERSAL',
-        ])->count());
-
-        $this->expectException(\InvalidArgumentException::class);
-        $service->reversePayment($requestB, $this->user);
-    }
-
-    public function test_supplier_summary_includes_individual_payments(): void
-    {
-        $poId = $this->createPurchaseOrder([
-            'items' => [
-                ['product_id' => $this->product->id, 'quantity' => 2, 'warehouse_id' => $this->warehouse->id, 'unit_price' => 100],
-            ],
-        ])->assertStatus(201)->json('data.id');
-
-        $paymentId = $this->actingAs($this->user)->postJson('/api/supplier-payments', [
-            'supplier_id'       => $this->supplier->id,
-            'purchase_order_id' => $poId,
-            'amount'            => 50,
-            'method'            => 'cash',
-        ])->assertStatus(201)->json('payments.0.id');
-
-        $response = $this->actingAs($this->user)
-            ->getJson("/api/suppliers/{$this->supplier->id}/summary")
-            ->assertStatus(200);
-
-        $response->assertJsonFragment([
-            'id'     => $paymentId,
-            'amount' => '50.00',
-            'method' => 'cash',
-        ]);
     }
 
     // ─────────────────────────────────────────

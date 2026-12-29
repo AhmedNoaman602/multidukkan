@@ -39,12 +39,4 @@ class SupplierPaymentPolicy
     {
         return $user->tenant_id === $supplierPayment->tenant_id && $user->role === 'tenant_admin';
     }
-
-    /**
-     * Determine whether the user can delete the model.
-     */
-    public function delete(User $user, SupplierPayment $supplierPayment): bool
-    {
-        return $user->tenant_id === $supplierPayment->tenant_id && $user->role === 'tenant_admin';
-    }
 }

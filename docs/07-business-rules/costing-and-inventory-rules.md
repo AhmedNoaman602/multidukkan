@@ -11,24 +11,22 @@ stock_qty  = input_qty  × conversion_factor
 unit_price = input_price(or tier price) × conversion_factor   // price per secondary unit
 ```
 
-Conversion currently lives in three places (`OrderService`, `PurchaseOrderService`, `InventoryService::adjustStock`). **Any change to conversion semantics must hit all three** — a partial change silently corrupts stock. (Standing refactor candidate: extract a `UnitConverter`.)
+The factor comes from one place, `Product::factorFor($unitType)`. Sales, purchases, transfers, manual adjustments and opening stock all call it. Each line then saves its own `conversion_factor`, and everything later (cancel, returns, reports) uses the saved one, usually through the line's `baseQuantity()`. **Never convert an old line with the product's factor of today**: if the box size changed, stock would come back wrong.
 
-Edge case: a product with a secondary unit but `conversion_factor` null/0 falls back to base behavior everywhere (`&& $product->conversion_factor` guards). Don't remove those guards.
+Edge case: a product with a secondary unit but `conversion_factor` null/0 counts as base units. `factorFor` returns 1 for it; don't remove that check.
 
 ## Rule 2 — Every stock mutation writes a transaction row
 
-State (`inventory.quantity`) and history (`inventory_transactions`) move together, via `InventoryService` only. Mapping and the PO `RETURN`/`SALE` type quirk: see [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md).
+State (`inventory.quantity`) and history (`inventory_transactions`) move together, via `InventoryService` only. Which event writes which type: see [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md).
 
 ## Rule 3 — Stock movements per business event
 
 | Event | Movement | Notes |
 |---|---|---|
-| Order created | deduct per warehoused line | after aggregate `checkStock` across duplicate lines (two lines of the same product+warehouse are checked as their sum — prevents passing two checks that jointly oversell) |
-| Order item qty increased | check + deduct the delta | |
-| Order item qty decreased | restore the delta | |
-| Order cancelled | restore every warehoused line | secondary converted to base via the item's product |
-| PO created | receive (increment) per warehoused line | |
-| PO cancelled | deduct what was received | can drive stock to firstOrFail-guarded rows but NOT below zero checks — deduct has no floor check; cancelling a PO after the goods sold can go negative. Known edge |
+| Order created | take each product's need from the shelf, after refilling it from storage if it is short | needs are summed per product first, so two lines of one product can't take more than there is. Steps: [inventory-and-warehouses.md](../06-domain/inventory-and-warehouses.md#shelf-first-fulfillment-part-4) |
+| Order cancelled | put every line back where it was taken from | in base units, using the line's own `conversion_factor` |
+| PO created | receive every line at its chosen location | |
+| PO cancelled | deduct what was received | refused when the received stock is no longer there, so it can't go below zero |
 | Manual adjust | in/out with floor check on out | requires direction + optional secondary unit |
 
 ## Rule 4 — Weighted-average cost (full spec)
@@ -53,15 +51,17 @@ Consequences to remember:
 
 ## Rule 5 — Profit
 
-`unit_profit = sale unit_price − product.cost_price` (as-of-now cost). Reports computing margin must state this caveat until cost is snapshotted on order items at sale time (planned improvement — would make historical profit exact).
+The cost of a sold line is `quantity × conversion_factor × order_items.unit_cost_at_sale`. `unit_cost_at_sale` is the product's cost per base unit, saved when the invoice is created and never changed, so a later purchase doesn't move the profit of an old sale. `NULL` means the cost is unknown: that invoice is left out of profit. Formulas: [financial-calculations.md](financial-calculations.md#expenses--net-profit-implementations-expenseservice-reportcontroller).
 
-## Concurrency posture (accepted risks at current volume)
+A product's `profit_margin` does use today's `products.cost_price`: it is about the next sale, not a past one.
 
-- `checkStock` → `deductStock` has no row lock: simultaneous last-unit sales can oversell. Fix-when-needed: `lockForUpdate()` on the inventory row inside the order transaction.
-- Invoice-number generation has a read-then-insert race under concurrent order creation (plus the 999/year parsing defect). Fix together when addressed.
+## Two requests at the same time
+
+- **Stock:** a sale locks the shelf and storage rows before it checks them, so two sales of the last piece can't both go through ([Inventory](../06-domain/inventory-and-warehouses.md#invariants)).
+- **Invoice numbers:** two orders can pick the same next number. The unique index refuses the second one, and the service tries again with a new number.
 
 ---
 **Related documents**: [ADR-008](../01-architecture/decisions/ADR-008-weighted-average-costing.md), [Inventory & Warehouses](../06-domain/inventory-and-warehouses.md), [Suppliers & POs](../06-domain/suppliers-and-purchase-orders.md).
-**Future improvements**: `UnitConverter` extraction; cost snapshot on order items; floor check on PO-cancel deduction.
+**Future improvements**: none planned.
 **Open questions**: per-warehouse costing — no requirement yet, revisit only if warehouses get different acquisition costs systematically.
-**Last review checklist**: [ ] conversion sites still exactly three, [ ] cost spec matches `PurchaseOrderService`. Last reviewed: 2026-07-08.
+**Last review checklist**: [ ] every conversion still goes through `Product::factorFor` or the line's saved factor, [ ] cost spec matches `PurchaseOrderService`. Last reviewed: 2026-07-08.

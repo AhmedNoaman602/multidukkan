@@ -16,6 +16,7 @@ class IdempotencyKey extends Model
         'request_hash',
         'payment_ids',
         'cash_sheet_id',
+        'supplier_sheet_id',
     ];
 
     protected $casts = [

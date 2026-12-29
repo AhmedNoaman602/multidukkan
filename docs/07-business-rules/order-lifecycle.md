@@ -1,6 +1,6 @@
-# Order Lifecycle — Create, Pay, Adjust, Cancel
+# Order Lifecycle — Create, Pay, Cancel
 
-The complete life of a sale. All flows in `OrderService`/`PaymentService`, all inside `DB::transaction` (one known gap noted below).
+The complete life of a sale. All flows in `OrderService`/`PaymentService`, all inside `DB::transaction`.
 
 ## Creation (`OrderService::createOrder`)
 
@@ -30,25 +30,21 @@ Key subtleties:
 - **Credit is consumed before cash, always, automatically.** The customer cannot owe-and-be-owed simultaneously after a new order (until credit runs out).
 - `pay_immediately` pays `chargeAmount − appliedCredit` — never double-pays the credit-covered part.
 - **The seller never picks a location.** Every line is sold from the store's shelf; a short shelf is refilled from the same store's storage in the same transaction, recorded as a `COMPLETED` replenishment transfer linked to the order, with no approval — `store_staff` sales use it too ([ADR-010](../01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md), [stock-transfers.md](../06-domain/stock-transfers.md)).
-- Backdating (`order_date`) rewrites `created_at`, which FIFO payment allocation and reports sort by. Intended behavior for entering historical sales.
+- Backdating changes only `order_date`, the date reports use. `created_at` stays the real moment, and payments go to the oldest `created_at` first, so a backdated invoice does not jump the queue.
 
 ## Payment (see [payments-and-credit.md](../06-domain/payments-and-credit.md) for the three entry paths)
 
 Status is always derived: **unpaid → partially paid → settled** is a spectrum computed from `Order::settledAmount()` vs `total`. There is no status column and there must never be one.
 
-## Adjustment (post-creation edits)
+## After saving: the invoice is final
 
-| Edit | Path | Stock | Ledger |
-|---|---|---|---|
-| Item quantity/price | `adjustItem` | Increase: `fulfill` at the line's recorded location (a shelf line refills from storage) / decrease: restore to that location | Clear `manual_total`, recompute items − discount → `adjustOrderCharge` |
-| Add item | `addItem` (merges into an existing identical shelf line if present) | `fulfill` at the shelf | same |
-| Discount | `updateOrder` | none | same |
-| Manual total | `updateOrder` | none | Set `discount = 0`, `adjustOrderCharge(manual_total)` |
+Items, quantities, prices, the discount and `manual_total` can't change. The API answers 422 (`order_is_final`). More products need a new invoice; a mistake is fixed by cancelling.
 
-Discount and manual total go through the same payment guard as item edits (fully paid → locked; partially paid → manager/admin only). A notes/`order_date`-only edit touches no money and skips the guard.
-| Payment amount/method | `PaymentService::editReceipt` | none | `RECEIPT_REVERSAL`, then new `PAYMENT` / `CREDIT_APPLY` entries ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); blocked after a refund or a cancel |
-
-⚠️ `adjustItem` currently lacks a `DB::transaction` wrapper (unlike `addItem`) — a mid-flight failure can deduct stock without updating the ledger. Known gap; wrap it when next touched.
+| What can still change | Path | Effect |
+|---|---|---|
+| Notes | `updateOrder` | No stock, no ledger |
+| `order_date` | `updateOrder` | Only on the day the invoice was entered. Never on an opening balance or an invoice with an active return |
+| A wrong payment | `PaymentService::editReceipt` | `RECEIPT_REVERSAL`, then new `PAYMENT` / `CREDIT_APPLY` entries ([ADR-012](../01-architecture/decisions/ADR-012-replace-a-receipt-to-correct-it.md)); blocked after a refund or a cancel |
 
 **After a customer return**: while an invoice has an active return it can't be cancelled and its date can't change (notes still can); an invoice that received a return offset can't be cancelled either. See [returns.md](returns.md).
 
@@ -56,20 +52,31 @@ Discount and manual total go through the same payment guard as item edits (fully
 
 ```mermaid
 flowchart TD
-    A[DELETE /orders/id] --> B{Any cash payments<br/>not fully refunded?}
-    B -- yes --> X[422: refund all payments first]
-    B -- no --> C[For each credit payment:<br/>CREDIT_APPLY restores the credit]
+    A[POST /orders/id/cancel] --> R{Active return on it,<br/>or paid by a return offset?}
+    R -- yes --> X[422]
+    R -- no --> B{Anything paid,<br/>not refunded yet?}
+    B -- yes --> S[The user must choose:<br/>cash back, or customer credit]
+    B -- no --> C
+    S --> C[For each credit payment:<br/>CREDIT_APPLY restores the credit]
     C --> D[Restore each line's base quantity to its recorded warehouse_id<br/>replenishment transfers are not reversed]
     D --> E[REVERSAL entry for total − credit portion<br/>only if > 0]
-    E --> F[Hard-delete the credit Payment rows<br/>soft-delete the order]
+    E --> G[Cash chosen:<br/>REFUND for the cash paid<br/>CREDIT_PAYOUT for the credit paid]
+    G --> F[Soft-delete the order<br/>its payment rows stay]
 ```
 
-Why this shape: cash must physically leave via the refund flow first (auditable `REFUND` entries); credit merely returns to the pool it came from. The credit-payment rows are deleted (not soft) because `is_auto_reversible` payments are bookkeeping artifacts, not money events — the ledger entries they produced remain, keeping balance math exact.
+**What was paid** goes back in the same step (`settlement`), so nobody has to refund first:
+
+- `credit`: nothing more is written. The money becomes the customer's credit. Refused while the customer has other unpaid invoices.
+- `cash`: refused when the credit that paid the invoice was already used elsewhere. Staff need the shop's staff cash refund setting.
+- A walk-in customer can only get cash.
+
+`GET /orders/{order}/cancellation` tells the screen the amounts and which choices are allowed (`LedgerService::cancellationSummary`). `DELETE /orders/{order}` is the older route and does the same.
+
+The payment rows are not deleted: they stay with the cancelled order, and the ledger entries keep the balance exact.
 
 Net ledger effect of create→cancel is always zero. Worked example, 100 EGP order paid 30 by credit: create → CHARGE 100 (d), PAYMENT 30 (c), CREDIT_CONSUMED 30 (d); cancel → CREDIT_APPLY 30 (c), REVERSAL 70 (c). Debits 130 = credits 130 ✓, and the 30 credit is available again ✓.
 
 ---
 **Related documents**: [Orders](../06-domain/orders.md), [Payments & Credit](../06-domain/payments-and-credit.md), [Financial Calculations](financial-calculations.md).
-**Future improvements**: transaction-wrap `adjustItem`; decide whether cancelling should be blocked or cascaded when items were partially adjusted after payments.
 **Open questions**: is un-cancelling (restore) ever needed? Currently impossible (stock/ledger unwound).
 **Last review checklist**: [ ] flowcharts match `OrderService` code paths, [ ] worked example still balances. Last reviewed: 2026-07-08.

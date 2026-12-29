@@ -19,6 +19,8 @@ use App\Models\Store;
 use App\Models\Supplier;
 use App\Models\PurchaseOrder;
 use App\Models\SupplierPayment;
+use App\Models\SupplierReceipt;
+use App\Models\SupplierSheet;
 use App\Models\Expense;
 use App\Models\StockTransfer;
 use App\Models\CustomerReturn;
@@ -38,6 +40,8 @@ use App\Policies\StorePolicy;
 use App\Policies\SupplierPolicy;
 use App\Policies\PurchaseOrderPolicy;
 use App\Policies\SupplierPaymentPolicy;
+use App\Policies\SupplierReceiptPolicy;
+use App\Policies\SupplierSheetPolicy;
 use App\Policies\ExpensePolicy;
 use App\Policies\StockTransferPolicy;
 use App\Policies\CustomerReturnPolicy;
@@ -81,6 +85,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(CustomerReturn::class, CustomerReturnPolicy::class);
         Gate::policy(CashSheet::class, CashSheetPolicy::class);
         Gate::policy(CustomerReceipt::class, CustomerReceiptPolicy::class);
+        Gate::policy(SupplierReceipt::class, SupplierReceiptPolicy::class);
+        Gate::policy(SupplierSheet::class, SupplierSheetPolicy::class);
 
         Gate::define('view-cost-data', fn (User $user) => $user->isTenantAdmin());
         Gate::define('view-reports', fn (User $user) => $user->isTenantAdmin());

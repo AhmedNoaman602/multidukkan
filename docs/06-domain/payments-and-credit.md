@@ -1,6 +1,6 @@
 # Payments, Credit & Refunds
 
-A `Payment` row means "value was applied to an order". It is either **real money** (cash/transfer/etc., `is_auto_reversible = false`) or **applied store credit** (`method = 'credit'`, `is_auto_reversible = true`). That flag is load-bearing everywhere: cash flow reports, refund eligibility, cancellation logic.
+A `Payment` row means "value was applied to an order". It is **real money** (cash/transfer/etc., `counts_as_cash = true`), **applied store credit** (`method = 'credit'`, `is_auto_reversible = true`) or a **return offset** (below). Two flags matter: `counts_as_cash` decides cash totals and what can be refunded; `is_auto_reversible` marks store credit, which a cancel gives back.
 
 ## Schema highlights
 
@@ -25,7 +25,7 @@ graph LR
 2. **Auto** (`processAutoPayment`): "the customer gave me 500, sort it out" — allocates FIFO by `created_at` across all unpaid orders; remainder becomes credit via `addCredit`.
 3. **Automatic credit consumption** happens at *order creation*, not here (see [order-lifecycle.md](../07-business-rules/order-lifecycle.md)).
 
-FIFO ordering is `created_at asc` — combined with backdated `order_date`, payments settle genuinely-oldest debt first. Intended.
+FIFO ordering is `created_at asc`: the invoice entered first is paid first. Backdating changes only `order_date`, so a backdated invoice does not jump the queue.
 
 ## The payment day (`paid_on`, added 2026-12)
 
@@ -37,7 +37,7 @@ Both customer entry paths take an optional `paid_on` (a date). The owner often r
 - `paid_on` is part of the retry-key hash: the same key with another day → 409.
 - `GET /payments` filters by `paid_at` (was `created_at`).
 
-Supplier payments don't take a day yet (planned with the supplier retry key).
+Supplier payments follow the same rule and save the same moment ([Paying a supplier](suppliers-and-purchase-orders.md#paying-post-supplier-payments)).
 
 ## Cash sheets (`POST /cash-sheets`, added 2026-12)
 
@@ -104,12 +104,7 @@ Result: one `REFUND` ledger entry (debit — see [ledger.md](ledger.md) for why)
 
 **Staff switch**: while the owner has staff cash refunds turned off (`tenants.staff_cash_refunds_enabled`), store staff get 403 on this endpoint before validation (`give-cash-refund` gate in `RefundCustomerRequest::authorize`). Owners and managers are unaffected.
 
-## Known defects (do not silently "fix" — they're tracked)
-
-- `processDirectPayment` throws `new \ValidationException(...)` (nonexistent root-namespace class) on the already-fully-paid path → fatals instead of a 422.
-
 ---
 **Related documents**: [Ledger](ledger.md), [Order Lifecycle](../07-business-rules/order-lifecycle.md), [Financial Calculations](../07-business-rules/financial-calculations.md).
-**Future improvements**: fix the defect above.
 **Open questions**: should refunds also be possible against credit balances (cash-out of credit) as a first-class flow? Currently only via `REFUND` after payment.
 **Last review checklist**: [ ] method enum reference current, [ ] defect list updated after fixes. Last reviewed: 2026-12-25 (correcting a receipt).

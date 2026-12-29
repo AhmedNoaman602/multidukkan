@@ -33,6 +33,7 @@ class SupplierStatementResource extends JsonResource
                 'credit'   => $money($row['credit']),
                 'balance'  => $money($row['balance']),
                 'amount'   => $money($row['amount']),
+                'edited'   => $row['edited'],
             ], $this->resource['rows']),
             'totals'  => array_map($money, $this->resource['totals']),
             'summary' => array_map($money, $this->resource['summary']),

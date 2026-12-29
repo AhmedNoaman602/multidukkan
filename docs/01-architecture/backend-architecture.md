@@ -58,7 +58,7 @@ Any operation that touches **two or more of** {orders, payments, ledger_entries,
 
 ## Multi-tenancy model
 
-- Every business table carries `tenant_id`. The `ScopedToTenant` trait (`app/Models/Concerns/`) applies a global scope on 15 models: it adds `where tenant_id` to reads and stamps `tenant_id` on creates. It resolves the tenant from `auth()->user()`, so it **no-ops when nobody is authenticated** (console commands, queued jobs, seeders), and `User` does not use it. Isolation is therefore defence in depth, not one mechanism: **scope explicitly anyway**, guard inputs with the `BelongsToTenant` rule, and re-verify in services (see the tenant guard block at the top of `PurchaseOrderService::createPurchaseOrder`).
+- Every business table carries `tenant_id`. The `ScopedToTenant` trait (`app/Models/Concerns/`) applies a global scope on every model with a `tenant_id` except `User`: it adds `where tenant_id` to reads and stamps `tenant_id` on creates. It resolves the tenant from `auth()->user()`, so it **no-ops when nobody is authenticated** (console commands, queued jobs, seeders). Isolation is therefore defence in depth, not one mechanism: **scope explicitly anyway**, guard inputs with the `BelongsToTenant` rule, and re-verify in services (see the tenant guard block at the top of `PurchaseOrderService::createPurchaseOrder`).
 - `users.store_id` nullable: `null` = tenant_admin; otherwise the user belongs to one store.
 - Performance indexes on `tenant_id` were added in migration `2026_06_18_085246_add_tenant_performance_indexes_to_tables.php`.
 

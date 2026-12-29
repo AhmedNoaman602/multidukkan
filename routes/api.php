@@ -19,7 +19,9 @@ use App\Http\Controllers\Api\V1\UnitController;
 use App\Http\Controllers\Api\V1\PurchaseOrderController;
 use App\Http\Controllers\Api\V1\SupplierController;
 use App\Http\Controllers\Api\V1\SupplierPaymentController;
+use App\Http\Controllers\Api\V1\SupplierReceiptController;
 use App\Http\Controllers\Api\V1\SupplierReturnController;
+use App\Http\Controllers\Api\V1\SupplierSheetController;
 use App\Http\Controllers\Api\V1\SupplierRefundController;
 use App\Http\Controllers\Api\V1\ExpenseController;
 use App\Http\Controllers\Api\V1\SupplierProductController;
@@ -150,10 +152,15 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
     Route::get('/suppliers/{supplier}/ledger',  [LedgerEntryController::class, 'supplierHistory']);
     Route::get('/suppliers/{supplier}/statement', [LedgerEntryController::class, 'supplierStatement']);
     Route::get('/suppliers/{supplier}/summary', [SupplierController::class, 'summary']);
+    Route::get('/suppliers/{supplier}/receipts', [SupplierReceiptController::class, 'index']);
 
     Route::post('/supplier-payments', [SupplierPaymentController::class, 'store']);
     Route::get('/supplier-payments', [SupplierPaymentController::class, 'index']);
-    Route::delete('/supplier-payments/{supplierPayment}', [SupplierPaymentController::class, 'destroy']);
+    Route::patch('/supplier-receipts/{supplierReceipt}', [SupplierReceiptController::class, 'update'])->withTrashed();
+    Route::delete('/supplier-receipts/{supplierReceipt}', [SupplierReceiptController::class, 'destroy'])->withTrashed();
+    Route::get('/supplier-sheets', [SupplierSheetController::class, 'index']);
+    Route::get('/supplier-sheets/{supplierSheet}', [SupplierSheetController::class, 'show']);
+    Route::post('/supplier-sheets', [SupplierSheetController::class, 'store']);
 
     Route::get('suppliers/{supplier}/products', [SupplierController::class, 'products']);
     Route::post('suppliers/{supplier}/products/bulk', [SupplierProductController::class, 'bulkAttach']);

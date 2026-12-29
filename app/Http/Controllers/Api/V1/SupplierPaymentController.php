@@ -24,9 +24,9 @@ class SupplierPaymentController extends Controller
         ->whereNotIn('method', ['credit', 'return_offset'])
         ->tap(fn($q) => LocalDateRange::apply($q, $request->merge([
             'date_exact' => $request->input('date'),
-        ]), 'created_at', LocalDateRange::businessTimezone()))
+        ]), 'paid_at', LocalDateRange::businessTimezone()))
         ->with('supplier:id,name', 'purchaseOrder:id,supplier_id')
-        ->orderBy('created_at', 'desc')
+        ->orderBy('paid_at', 'desc')
         ->get();
 
         return response()->json([
@@ -51,23 +51,6 @@ class SupplierPaymentController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-    }
-
-    public function destroy(SupplierPayment $supplierPayment)
-    {
-        $this->authorize('delete', $supplierPayment);
-
-        if ($supplierPayment->tenant_id !== auth()->user()->tenant_id) {
-            return response()->json(['message' => __('messages.unauthorized')], 403);
-        }
-
-        try {
-            $this->supplierPaymentService->reversePayment($supplierPayment, auth()->user());
-
-            return response()->json(['message' => __('messages.payment_reversed')], 200);
-        } catch (\InvalidArgumentException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
-        }
     }
 }
 

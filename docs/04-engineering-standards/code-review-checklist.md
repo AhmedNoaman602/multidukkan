@@ -25,12 +25,12 @@ Run this before **every pull request merge** and before accepting **every AI-gen
 
 - [ ] 🔴 **Every operation touching ≥2 of {orders, payments, ledger_entries, inventory} is inside one `DB::transaction`.**
   *Why*: a half-committed sale (stock deducted, no ledger charge) is data corruption that no later code can detect.
-  *Mistake*: the known `adjustItem` gap — stock moved, then an unwrapped ledger update that can fail independently.
+  *Mistake*: moving the stock in one transaction and writing the ledger after it, where it can fail on its own.
   *Verify*: trace every write in the changed code path; are all of them inside the same transaction closure?
 
-- [ ] **Order status is derived, never stored; `orders.total` is written only via `LedgerService::adjustOrderCharge` after creation.**
-  *Why*: ADR-004's write-funnel is what makes a stored total safe.
-  *Mistake*: `$order->update(['total' => ...])` anywhere outside `OrderService::createOrder`/`adjustOrderCharge`; adding a `status` column "for filtering".
+- [ ] **Order status is derived, never stored; `orders.total` is written once at creation and never changed.**
+  *Why*: invoices are final (ADR-004). A total that never moves can't disagree with its ledger charge.
+  *Mistake*: `$order->update(['total' => ...])` on a saved invoice, or any code that edits its items, prices or discount; adding a `status` column "for filtering".
   *Verify*: grep the diff for `'total'` and `status` writes on orders.
 
 - [ ] **Snapshot semantics preserved: historical display reads snapshot columns, never live joins.**
@@ -183,9 +183,9 @@ Run this before **every pull request merge** and before accepting **every AI-gen
   *Mistake*: handling only `unit_type = 'base'` in new stock code; removing the `&& $product->conversion_factor` null guard.
   *Verify*: does the changed code path receive a `unit_type`? Is the secondary branch present and guarded?
 
-- [ ] **Both stock-movement branches handled: warehoused (check → move → log) and null-warehouse (skip entirely).**
-  *Why*: [ADR-007](../01-architecture/decisions/ADR-007-nullable-warehouse-on-line-items.md) — null warehouse is a first-class case, not an edge.
-  *Verify*: what happens in the new code when `warehouse_id` is null?
+- [ ] **A sale takes stock only through `StockFulfillmentService::fulfill`, and stock rows are locked before they are checked.**
+  *Why*: [ADR-010](../01-architecture/decisions/ADR-010-stock-locations-and-shelf-fulfillment.md) — every line is sold from the store's shelf, refilled from its storage. Checking before locking lets two sales take the same last piece.
+  *Verify*: does any request let the client choose the location of a sale? Is the quantity read under the lock?
 
 - [ ] **Established allocation conventions respected: FIFO everywhere money distributes; credit auto-consumes before cash at order creation.**
   *Why*: [financial-calculations.md](../07-business-rules/financial-calculations.md) — merchants' mental model is "oldest debt settles first"; two allocation strategies in one system is a support nightmare.
@@ -243,7 +243,7 @@ Run this before **every pull request merge** and before accepting **every AI-gen
 ## 14. Security
 
 - [ ] 🔴 **Every new/changed query on a business table scopes `tenant_id` explicitly.**
-  *Why*: the `ScopedToTenant` global scope covers 15 models but no-ops without an authenticated user and skips `User` entirely — an unscoped query outside its reach is a cross-tenant data leak.
+  *Why*: the `ScopedToTenant` global scope covers the business models but no-ops without an authenticated user and skips `User` entirely — an unscoped query outside its reach is a cross-tenant data leak.
   *Mistake*: `Order::findOrFail($id)` without a tenant clause (note: `OrderService::createOrder`'s customer lookup is a known grandfathered gap — don't copy it).
   *Verify*: for each query in the diff, where is the `tenant_id` constraint?
 

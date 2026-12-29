@@ -130,8 +130,7 @@ bounced existing admins back to onboarding incorrectly.
 - [ ] Create a simple product: name, SKU, `price`
 - [ ] Create one with **all six prices** (`price` + `price_a`…`price_e`)
 - [ ] Create one with **dual units**: `unit = pcs`, `secondary_unit = box`, `conversion_factor = 12`
-- [ ] Create one with `opening_quantity = 25` and no warehouse selected
-- [ ] Create one with `stocks[]` — pick a warehouse, set quantity and threshold
+- [ ] Create one with starting stock: 2 boxes on the shelf, and set its threshold
 - [ ] Attach 2 suppliers via the multi-select
 - [ ] Edit the product: change the price, remove one supplier, change stock quantity
 - [ ] Try to reuse an existing SKU → must be rejected (unique per tenant)
@@ -141,19 +140,15 @@ bounced existing admins back to onboarding incorrectly.
 | Check | Expected |
 |---|---|
 | `products.cost_price` after create | Whatever you typed, or `NULL`. Never auto-computed here. |
-| `opening_quantity = 25`, no warehouse | Stock lands in the tenant's **first warehouse by id** |
+| 2 boxes on the shelf | `inventory.quantity` = **24** (base units) |
 | `supplier_products` rows | 2, both with your `tenant_id` stamped server-side |
 | After removing 1 supplier | 1 row — `syncSuppliers` detaches what you left out |
 | `ProductResource.profit_margin` | `price − cost_price`, `NULL` when `cost_price` is `NULL` |
 
-⚠️ **Known gap — expect this, don't log it as new**: opening stock and `stocks[]` at *create* time
-write straight to `inventory` with **no `inventory_transactions` row**
-([CODEBASE_NOTES #6](CODEBASE_NOTES.md)). Editing stock later *does* log correctly. So:
+Starting stock is logged like any other change:
 
 ```sql
--- after CREATE with opening_quantity: expect 0 rows
-SELECT * FROM inventory_transactions WHERE product_id = <new id>;
-
+-- after CREATE with starting stock: expect one ADJUSTMENT_IN row
 -- after EDITING the stock quantity: expect an ADJUSTMENT_IN / ADJUSTMENT_OUT row
 SELECT type, quantity, notes, batch_id FROM inventory_transactions WHERE product_id = <new id>;
 ```
@@ -189,8 +184,8 @@ SELECT id, code, name, price_tier, is_walk_in FROM customers WHERE tenant_id = @
 
 **Predict the DB state before you look.** Then:
 
-- [ ] Create an order: 2 line items, both base units, warehouse selected, no discount, no immediate
-      payment
+- [ ] Create an order: 2 line items, both base units, enough stock on the shelf, no discount, no
+      immediate payment
 
 | Table | Expected rows | Detail |
 |---|---|---|
@@ -237,37 +232,17 @@ This is the invariant that matters most: **stock is always stored in base units.
 | Cash payment | `450` |
 | `OrderResource.subtotal` | `500` (sum of lines — they legitimately differ) |
 
-- [ ] On an unpaid order's detail page, edit only the notes of an order with a manual total → total unchanged
-- [ ] Edit mode → set a manual total → discount becomes `0`, total = manual total
-- [ ] Edit mode → clear the manual total and enter a discount → `manual_total` becomes `null`, total = subtotal − discount
-- [ ] Now **edit a line item** on a manual-total order
+- [ ] Open that order, edit only its notes → total unchanged
 
-⚠️ **Expect `manual_total` to be cleared** — `recalculateTotal()` recomputes from
-`SUM(unit_price × quantity) − discount`. Intended behaviour, not a bug.
+### 4d. A saved invoice is final
 
-### 4d. Editing items
+- [ ] Open an order entered today, press edit → only the date and the notes can change
+- [ ] Items, prices, discount and total have no edit field, paid or not
+- [ ] An order entered on an earlier day → only the notes can change
+- [ ] As `store_staff` → no edit button
 
-- [ ] On the **secondary-unit** order from 4b, change the quantity from 3 boxes to 4
-
-| | |
-|---|---|
-| Should deduct | **12** more base units |
-
-Regression check for [CODEBASE_NOTES #1](CODEBASE_NOTES.md) (fixed) — `adjustItem` used to deduct
-**1** here because it didn't convert by `unit_type`.
-
-```sql
-SELECT quantity FROM inventory WHERE product_id = <id> AND warehouse_id = <id>;
-```
-
-### 4e. Edit locks
-
-- [ ] Pay part of an order, then try to edit an item **as `store_staff`** → blocked (422)
-- [ ] Same edit as `store_manager` → allowed
-- [ ] Fully settle an order, then try to edit → blocked for **everyone**
-
-**Recall**: why is stock aggregated by `product + warehouse` for the check, but merged by
-`product + warehouse + unit_type` for the rows?
+**Recall**: why is the stock need summed per product, but the invoice rows are merged by product, unit,
+factor and price?
 
 ---
 
@@ -289,7 +264,7 @@ Telescope and confirm that for yourself — there is no separate Quick Sale back
 | `ledger_entries` | 1 — `PAYMENT` |
 
 - [ ] Order shows `status: paid` immediately
-- [ ] Try to edit it → blocked (it's fully settled)
+- [ ] Open it, press edit → only the date and the notes can change (invoices are final)
 - [ ] Confirm it does **not** appear in the dashboard's `total_owed` or the debtor list (walk-in
       customers are excluded)
 
@@ -357,9 +332,8 @@ SELECT type, amount, description FROM ledger_entries WHERE customer_id = <id> OR
 
 **Recall**: why does spending credit write **two** entries? What breaks with only `PAYMENT`?
 
-⚠️ **Known inconsistency — expect it**: the orders-list `unpaid_amount` stat uses `cashOnly()`, so an
-order settled with store credit still counts toward it, while the dashboard's unpaid count doesn't
-([CODEBASE_NOTES #8](CODEBASE_NOTES.md)).
+**Also check**: the part paid from credit counts as paid. The orders list's unpaid total goes up by
+`250`, not `400`.
 
 ---
 
@@ -409,10 +383,13 @@ received. Cancel the order instead.
 
 **Read first**: [DEVELOPER_GUIDE §5.5](DEVELOPER_GUIDE.md)
 
-### 8a. Blocked by unrefunded cash
+### 8a. Cancel a paid order
 
-- [ ] Order with a cash payment on it → try to cancel → **blocked**, message says refund first
-- [ ] Refund the payment fully → cancel now succeeds
+- [ ] Order with a cash payment on it → cancel → it asks for cash back or customer credit
+- [ ] Choose **cash** → a `REVERSAL` and a `REFUND`, the balance is what it was before the order
+- [ ] Choose **credit** on another one → no `REFUND`, the customer now has that amount as credit
+- [ ] A customer with another unpaid order → credit is not allowed
+- [ ] A walk-in order → cash only
 
 ### 8b. Clean cancel
 
@@ -447,10 +424,10 @@ SELECT id, type, amount, description FROM ledger_entries WHERE customer_id = <id
 
 - [ ] Balance = `−100` → the customer has their credit back ✅
 - [ ] **No `REVERSAL` row** — because `total − creditPaymentsTotal = 0`
-- [ ] The credit `payments` row is **gone** (hard-deleted), but entry #3 remains
+- [ ] The credit `payments` row is **still there**, and so is entry #3
 
-That last point looks wrong and is deliberate: credit payment rows are bookkeeping artifacts; the
-ledger entries are what balances depend on.
+That last point is deliberate: the row stays as history of the cancelled order; the ledger entries are
+what balances depend on.
 
 ---
 
@@ -495,12 +472,17 @@ permanently influences the average. Confirmed behaviour — flagged in
 
 - [ ] Three unpaid POs for one supplier. Pay an amount covering 1.5 of them, **without** naming a PO
 - [ ] Confirm FIFO by `created_at`, oldest first
-- [ ] Try to pay **more** than the supplier is owed → rejected (no supplier credit concept exists)
-- [ ] Pay a specific PO by naming it → capped at what that PO owes
-- [ ] Reverse a payment → `SUPPLIER_PAYMENT_REVERSAL` posted, payment row **hard-deleted**, both
-      ledger entries remain
-- [ ] Try to reverse the same payment twice → rejected
-- [ ] Try to cancel a PO that still has a payment → blocked; reverse the payment first, then it works
+- [ ] Pay **more** than the supplier is owed → the rest stays as credit, and the balance goes below zero
+- [ ] Create a new PO for that supplier → the credit pays part of it by itself
+- [ ] Pay a specific PO by naming it → that PO first, then the oldest unpaid ones
+- [ ] Correct a payment from 500 to 300 → one row with the edited label, `SUPPLIER_RECEIPT_REVERSAL` 500
+      and the new entries in the ledger, balance up by 200
+- [ ] Cancel a payment → the whole payment is taken back, its row stays marked as cancelled, one
+      `SUPPLIER_PAYMENT_REVERSAL` for each PO it paid (and one for its credit)
+- [ ] Try to cancel a payment whose credit already paid another PO → refused
+- [ ] Try to cancel a PO that still has a payment → blocked; cancel the payment first, then it works
+- [ ] Save a supplier sheet with two suppliers, then cancel one of its payments → the line stays,
+      the sheet's total drops
 
 ```sql
 SELECT type, direction, amount FROM ledger_entries
@@ -547,9 +529,9 @@ Create a `store_manager` and a `store_staff` bound to one store. Log in as each.
 | Adjust inventory | ✅ | own store | ❌ |
 | Create order / payment / customer | ✅ | ✅ | ✅ |
 | Cancel order | ✅ | ✅ | ❌ |
-| Edit a partially-paid order | ✅ | ✅ | ❌ |
+| Edit an order's notes or date | ✅ | ✅ | ❌ (no button) |
 | Delete customer | ✅ | ❌ | ❌ |
-| Add customer credit | ✅ | ✅ | ❌ |
+| Correct a customer payment | ✅ | own store, not the owner's | own, same day |
 | Expenses (any) | ✅ | own store, own rows | ❌ |
 | Audit log | ✅ | ❌ | ❌ |
 | Dashboard financials | ✅ | ✅ | ❌ fields absent |
@@ -576,11 +558,7 @@ Fill this in as you go. Don't fix anything until the flow is finished.
 
 | Known issue | Where |
 |---|---|
-| Opening stock writes no `inventory_transactions` row | [CODEBASE_NOTES #6](CODEBASE_NOTES.md) |
-| Orders-list `unpaid_amount` ignores credit payments | [CODEBASE_NOTES #8](CODEBASE_NOTES.md) |
 | `cost_price` not rolled back on PO cancel | [ARCHITECTURE_DECISIONS A8](ARCHITECTURE_DECISIONS.md) |
-| `manual_total` cleared on a later discount or item edit | Tested, intentional |
-| Product list N+1 on `inventories.warehouse` | [CODEBASE_NOTES #7](CODEBASE_NOTES.md) |
 
 ---
 
