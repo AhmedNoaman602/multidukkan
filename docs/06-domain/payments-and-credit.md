@@ -37,7 +37,7 @@ Both customer entry paths take an optional `paid_on` (a date). The owner often r
 - `paid_on` is part of the retry-key hash: the same key with another day → 409.
 - `GET /payments` filters by `paid_at` (was `created_at`).
 
-Supplier payments don't take a day yet (planned with the supplier retry key).
+Supplier payments follow the same rule and save the same moment ([Paying a supplier](suppliers-and-purchase-orders.md#paying-post-supplier-payments)).
 
 ## Cash sheets (`POST /cash-sheets`, added 2026-12)
 
