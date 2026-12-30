@@ -120,13 +120,18 @@ class OrderController extends Controller
         if ($order->tenant_id != auth()->user()->tenant_id) {
         return response()->json(['message' => __('messages.unauthorized')], 403);
     }
-        return new OrderResource($order->load([
+        return new OrderResource($this->withDetails($order));
+    }
+
+    // The invoice page shows the answer of both show and update, so both load the same.
+    private function withDetails(Order $order): Order
+    {
+        return $order->load([
             'items.warehouse', 'payments', 'customer', 'store',
             'customerReturns' => fn ($returns) => $returns->orderBy('id'),
             'customerReturns.items.orderItem', 'customerReturns.creator',
-        ]));
+        ]);
     }
-
 
     public function update(UpdateOrderRequest $request, Order $order)
     {
@@ -141,7 +146,7 @@ class OrderController extends Controller
 
     try {
         $order = $this->order->updateOrder($order, $validated, auth()->user());
-        return new OrderResource($order);
+        return new OrderResource($this->withDetails($order));
 
     } catch (ValidationException $e) {
         return response()->json([
