@@ -124,6 +124,22 @@ class OrderReturnsDisplayTest extends TestCase
         $this->assertSame(0, $this->itemOf($response, $this->hammer)['returned_quantity']);
     }
 
+    public function test_saving_an_edit_answers_with_the_same_invoice_as_opening_it(): void
+    {
+        $order    = $this->sell();
+        $returnId = $this->giveBack($order, 2);
+
+        $saved = $this->actingAs($this->admin)
+            ->patchJson("/api/orders/{$order->id}", ['notes' => 'Call before delivery'])
+            ->assertOk()
+            ->assertJsonPath('notes', 'Call before delivery')
+            ->assertJsonCount(1, 'returns')
+            ->assertJsonPath('returns.0.id', $returnId);
+
+        $this->assertSame(2, $this->itemOf($saved, $this->hammer)['returned_quantity']);
+        $this->assertSame($this->show($order)->json(), $saved->json());
+    }
+
     public function test_the_orders_list_shows_the_freeze_but_not_the_returns(): void
     {
         $returned = $this->sell();

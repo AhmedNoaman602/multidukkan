@@ -385,7 +385,7 @@ if (!empty($data['pay_immediately'])) {
             ]);
         }
 
-        $order = DB::transaction(function () use ($order, $data) {
+        return DB::transaction(function () use ($order, $data) {
             $order = Order::lockForUpdate()->findOrFail($order->id);
 
             $dateChanges = isset($data['order_date'])
@@ -413,10 +413,8 @@ if (!empty($data['pay_immediately'])) {
 
             return $order;
         }, attempts: 3);
-
-        return $order->load('items', 'payments', 'customer');
     }
-  
+
     /**
      * Cancel an invoice and settle its money in the same transaction.
      *
