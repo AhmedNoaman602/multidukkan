@@ -121,6 +121,7 @@ public function summary(Customer $customer)
     $orders = $customer->orders()
     ->with('payments')
     ->orderByDesc('order_date')
+    ->orderByDesc('id')
     ->get();
 
 $sales         = $orders->reject(fn ($o) => $o->isOpening());
